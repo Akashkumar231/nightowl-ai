@@ -1,8 +1,10 @@
 import { pathToFileURL } from "node:url";
+import { join } from "node:path";
 import { loadConfig } from "./config.mjs";
 import { readJson } from "./files.mjs";
 import { runNight } from "./runner.mjs";
 import { runAutonomous } from "./autonomous.mjs";
+import { generateMorningReport, writeMorningReports, loadMorningReport } from "./morning-report.mjs";
 import { checkDue, epochIdFor, initSchedule, markNightDone, scheduleFile } from "./schedule.mjs";
 
 const USAGE = `Usage: node src/cli.mjs <command>
@@ -11,7 +13,8 @@ const USAGE = `Usage: node src/cli.mjs <command>
   tick      run tonight's night if it is due; safe to call from cron every 15 minutes
   run       run (or resume) a night now, outside the schedule; --epoch <id> resumes a named night
   status    show the schedule
-  auto      run six-hour autonomous workflow; --resume <sessionId> to resume a session`;
+  auto      run six-hour autonomous workflow; --resume <sessionId> to resume a session
+  report    generate morning report for a session; --session <sessionId> required`;
 
 function optionValue(argv, name) {
   const index = argv.indexOf(name);
@@ -58,6 +61,22 @@ export async function main(argv, config = loadConfig(), now = () => new Date()) 
       const result = await runAutonomous(config, { resumeSessionId, now });
       print(result);
       return result.success ? 0 : 1;
+    }
+    case "report": {
+      const sessionId = optionValue(argv, "--session");
+      if (!sessionId) {
+        console.error("Error: --session <sessionId> is required");
+        return 1;
+      }
+      const sessionDir = join(config.stateDir, "epochs", sessionId);
+      try {
+        const report = loadMorningReport(sessionDir);
+        print(report);
+        return report ? 0 : 1;
+      } catch (error) {
+        console.error(`Error loading report for session ${sessionId}:`, error.message);
+        return 1;
+      }
     }
     default:
       console.log(USAGE);

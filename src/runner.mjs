@@ -9,6 +9,7 @@ import { appendJsonLine, readJson, safeName, writeJsonAtomic } from "./files.mjs
 import { openLedger } from "./ledger.mjs";
 import { buildModels } from "./models.mjs";
 import { createRunLog, logWorkflowEvent } from "./runlog.mjs";
+import { generateMorningReport, writeMorningReports } from "./morning-report.mjs";
 import { createTools } from "./tools.mjs";
 import { nightWorkflow, reporterSpec, triagerSpec } from "./workflow.mjs";
 
