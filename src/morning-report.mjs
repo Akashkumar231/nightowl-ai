@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { readJson } from "./files.mjs";
+import { createApprovalSummary } from "./integrations/github-approval-bridge.mjs";
 
 /**
  * Morning Report Generator.
@@ -15,6 +16,7 @@ import { readJson } from "./files.mjs";
  * - Target repository information
  * - SonarQube results (issues, severity, quality gate)
  * - Remediation attempts and verification
+ * - GitHub approval decisions (from GitHub Actions environment approval)
  * - Test results
  * - GitHub activity
  * - Recovery/resumption events
@@ -59,6 +61,10 @@ export function generateMorningReport(sessionDir, config) {
   
   // Parse workflow output
   const workflowOutput = checkpoint?.state?.report || {};
+  
+  // Load task checkpoints for approval summary
+  const taskCheckpoints = checkpoint?.tasks || [];
+  const approvalSummary = createApprovalSummary(taskCheckpoints);
   
   // Build report
   const report = {
@@ -106,6 +112,15 @@ export function generateMorningReport(sessionDir, config) {
     testing: {
       unitTests: null,
       integrationTests: null
+    },
+    approvals: {
+      total: approvalSummary.total,
+      approved: approvalSummary.approved.length,
+      rejected: approvalSummary.rejected.length,
+      pending: approvalSummary.pending.length,
+      timedOut: approvalSummary.timedOut.length,
+      cancelled: approvalSummary.cancelled.length,
+      details: approvalSummary
     },
     github: {
       pullRequests: [],
@@ -201,6 +216,44 @@ function formatReportAsMarkdown(report, config) {
   lines.push(`- **Failed:** ${report.remediation.failed.length} issues`);
   lines.push(`- **Rejected by Safety:** ${report.remediation.rejectedBySafety.length} issues`);
   lines.push('');
+  
+  // Approval Decisions (GitHub Actions integration)
+  if (report.approvals && report.approvals.total > 0) {
+    lines.push('## GitHub Approval Decisions');
+    lines.push('');
+    lines.push(`- **Total Tasks:** ${report.approvals.total}`);
+    lines.push(`- **Approved:** ${report.approvals.approved}`);
+    lines.push(`- **Rejected:** ${report.approvals.rejected}`);
+    lines.push(`- **Pending:** ${report.approvals.pending}`);
+    lines.push(`- **Timed Out:** ${report.approvals.timedOut}`);
+    lines.push(`- **Cancelled:** ${report.approvals.cancelled}`);
+    
+    if (report.approvals.details.approved.length > 0) {
+      lines.push('');
+      lines.push('### Approved Tasks');
+      report.approvals.details.approved.forEach(task => {
+        lines.push(`- **Task ${task.taskId}:** Approved by ${task.reviewer} at ${task.decidedAt}`);
+      });
+    }
+    
+    if (report.approvals.details.rejected.length > 0) {
+      lines.push('');
+      lines.push('### Rejected Tasks');
+      report.approvals.details.rejected.forEach(task => {
+        lines.push(`- **Task ${task.taskId}:** Rejected by ${task.reviewer} at ${task.decidedAt}`);
+      });
+    }
+    
+    if (report.approvals.details.pending.length > 0) {
+      lines.push('');
+      lines.push('### Pending Approval');
+      report.approvals.details.pending.forEach(task => {
+        lines.push(`- **Task ${task.taskId}:** Awaiting approval`);
+      });
+    }
+    
+    lines.push('');
+  }
   
   // Verification
   lines.push('## Verification Results');
