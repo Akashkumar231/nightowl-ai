@@ -2,14 +2,16 @@ import { pathToFileURL } from "node:url";
 import { loadConfig } from "./config.mjs";
 import { readJson } from "./files.mjs";
 import { runNight } from "./runner.mjs";
+import { runAutonomous } from "./autonomous.mjs";
 import { checkDue, epochIdFor, initSchedule, markNightDone, scheduleFile } from "./schedule.mjs";
 
 const USAGE = `Usage: node src/cli.mjs <command>
 
-  init     create state/schedule.json (the first night is the next scheduled slot)
-  tick     run tonight's night if it is due; safe to call from cron every 15 minutes
-  run      run (or resume) a night now, outside the schedule; --epoch <id> resumes a named night
-  status   show the schedule`;
+  init      create state/schedule.json (the first night is the next scheduled slot)
+  tick      run tonight's night if it is due; safe to call from cron every 15 minutes
+  run       run (or resume) a night now, outside the schedule; --epoch <id> resumes a named night
+  status    show the schedule
+  auto      run six-hour autonomous workflow; --resume <sessionId> to resume a session`;
 
 function optionValue(argv, name) {
   const index = argv.indexOf(name);
@@ -50,6 +52,12 @@ export async function main(argv, config = loadConfig(), now = () => new Date()) 
       const result = await runNight(config, epoch, { now });
       print({ epoch, ...result });
       return result.status === "succeeded" || result.status === "already_finished" ? 0 : 1;
+    }
+    case "auto": {
+      const resumeSessionId = optionValue(argv, "--resume");
+      const result = await runAutonomous(config, { resumeSessionId, now });
+      print(result);
+      return result.success ? 0 : 1;
     }
     default:
       console.log(USAGE);
