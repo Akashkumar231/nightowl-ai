@@ -54,6 +54,9 @@ export function loadConfig(env = process.env, cwd = process.cwd()) {
     github: {
       repo: emptyToUndefined(env.GITHUB_REPO)
     },
+    targetRepository: {
+      url: emptyToUndefined(env.TARGET_REPOSITORY_URL)
+    },
     env
   };
 }
