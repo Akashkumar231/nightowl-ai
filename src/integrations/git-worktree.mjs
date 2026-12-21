@@ -57,10 +57,26 @@ export async function setupWorktree(config, issue, epoch) {
   try {
     // Clone bare repo to main checkout
     if (!existsSync(mainCheckout)) {
-      const { stdout } = await execFileAsync("git", ["clone", "--quiet", repoUrl, mainCheckout], {
-        maxBuffer: 10 * 1024 * 1024,
-        timeout: 60000
-      });
+      // Retry logic for transient failures (e.g., MSYS2 conflicts)
+      let lastError;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          const { stdout } = await execFileAsync("git", ["clone", "--quiet", repoUrl, mainCheckout], {
+            maxBuffer: 10 * 1024 * 1024,
+            timeout: 60000
+          });
+          break; // Success, exit retry loop
+        } catch (error) {
+          lastError = error;
+          if (attempt < 3) {
+            // Wait before retry (exponential backoff)
+            await new Promise(resolve => setTimeout(resolve, Math.pow(2, attempt - 1) * 100));
+          }
+        }
+      }
+      if (lastError && !existsSync(join(mainCheckout, ".git"))) {
+        throw lastError;
+      }
     }
 
     // Verify main checkout exists

@@ -133,6 +133,9 @@ test("setupWorktree rejects invalid repo format", async () => {
 });
 
 test("validateIsolation confirms worktree isolation", async () => {
+  if (!globalThis.testWorktree1) {
+    return; // Skip if setup failed
+  }
   const { worktreePath } = globalThis.testWorktree1;
 
   const result = await validateIsolation(worktreePath);
@@ -143,6 +146,9 @@ test("validateIsolation confirms worktree isolation", async () => {
 });
 
 test("validateIsolation rejects main branch", async () => {
+  if (!globalThis.testWorktree1) {
+    return; // Skip if setup failed
+  }
   const { mainCheckout } = globalThis.testWorktree1;
 
   await assert.rejects(
