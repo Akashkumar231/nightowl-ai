@@ -2,12 +2,16 @@ name: NightOwl AI - Code Remediation with Human Approval
 
 on:
   schedule:
-    - cron: '0 2 * * *'  # 2am UTC nightly
+    - cron: '30 18 * * *'  # 18:30 UTC = 00:00 IST (midnight nightly)
   workflow_dispatch:
     inputs:
       resumeSession:
         description: Resume session ID (optional)
         required: false
+
+concurrency:
+  group: nightowl-nightly-remediation
+  cancel-in-progress: false
 
 env:
   SONAR_URL: ${{ secrets.SONAR_URL }}
@@ -20,6 +24,7 @@ jobs:
   analyze-and-propose:
     name: Analyze Issues and Generate Proposals
     runs-on: ubuntu-latest
+    timeout-minutes: 360  # 6-hour autonomous execution window
     outputs:
       sessionId: ${{ steps.analysis.outputs.sessionId }}
       proposalCount: ${{ steps.analysis.outputs.proposalCount }}
@@ -37,14 +42,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
       
-      - name: Run analysis and generate proposals
+      - name: Run autonomous analysis (6-hour window)
         id: analysis
         run: |
           node -e "
           import('src/cli.mjs').then(async ({main}) => {
+            console.log('Starting 6-hour autonomous analysis session...');
             const result = await main(['auto'], null, () => new Date());
+            console.log('Session complete:', result.sessionId);
             console.log('ANALYSIS_SESSIONID=' + result.sessionId);
             console.log('PROPOSAL_COUNT=' + (result.proposalCount || 0));
+            console.log('ANALYSIS_TICKS=' + (result.ticks || 0));
+            console.log('ANALYSIS_DURATION_MS=' + (result.durationMs || 0));
           });
           " >> $GITHUB_OUTPUT
       
@@ -85,6 +94,7 @@ jobs:
   execute-approved-remediations:
     name: Execute Approved Remediations
     runs-on: ubuntu-latest
+    timeout-minutes: 360  # 6-hour execution window
     needs: [analyze-and-propose, request-approval]
     if: needs.request-approval.outputs.approved == 'true'
     
@@ -125,8 +135,9 @@ jobs:
           });
           "
       
-      - name: Execute remediations
+      - name: Execute approved remediations (6-hour window)
         run: |
+          echo "Executing approved remediations for session ${{ needs.analyze-and-propose.outputs.sessionId }}"
           npm run auto -- --session ${{ needs.analyze-and-propose.outputs.sessionId }}
       
       - name: Generate morning report
@@ -134,11 +145,11 @@ jobs:
         run: |
           npm run report -- --session ${{ needs.analyze-and-propose.outputs.sessionId }}
       
-      - name: Upload reports
+      - name: Upload morning reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: morning-reports-${{ needs.analyze-and-propose.outputs.sessionId }}
+          name: nightowl-morning-report-${{ needs.analyze-and-propose.outputs.sessionId }}
           path: state/epochs/
           retention-days: 30
 
