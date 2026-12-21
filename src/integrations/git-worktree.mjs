@@ -163,14 +163,21 @@ export async function getCommitInfo(worktreePath, baseBranch = "main") {
       { maxBuffer: 10 * 1024 * 1024, timeout: 10000 }
     );
 
-    // Parse diff stat output: "file.js | X ++---"
+    // Parse diff stat output: format is like "file.js | X ++++ (or similar)"
+    // Also handles format: "file.js | 5 +++++"
     let additions = 0;
     let deletions = 0;
     for (const line of statOutput.split("\n")) {
-      const match = line.match(/(\d+)\s+\+{1,}.*?(\d+)\s*-{1,}/);
+      // Match: file.js | 5 +++++
+      let match = line.match(/\|\s+(\d+)\s+([+\-]+)/);
       if (match) {
-        additions += parseInt(match[1], 10);
-        deletions += parseInt(match[2], 10);
+        const count = parseInt(match[1], 10);
+        const symbols = match[2];
+        if (symbols.includes("+")) {
+          additions += count;
+        } else if (symbols.includes("-")) {
+          deletions += count;
+        }
       }
     }
 
@@ -236,15 +243,25 @@ export async function validateIsolation(worktreePath, mainBranchName = "main") {
       throw new Error(`Cannot operate on main branch: ${currentBranch}`);
     }
 
-    // Check for symlinks in the .git directory
+    // Validate .git file/directory for Git worktrees
+    // .git can be either a directory (main checkout) or a regular file with gitdir: reference (worktree)
     const gitDir = join(worktreePath, ".git");
-    if (typeof readlinkSync(gitDir, { encoding: null }) !== "undefined") {
-      throw new Error(".git is a symlink (remote worktree detected)");
-    }
-
-    // Verify .git exists and is a directory or points to gitdir
+    
     if (!existsSync(gitDir)) {
       throw new Error(".git does not exist");
+    }
+    
+    // Check if .git is a symlink (remote worktree detected - not allowed)
+    try {
+      const stat = readlinkSync(gitDir, { encoding: null });
+      // If readlinkSync succeeds without throwing, it's a symlink
+      throw new Error(".git is a symlink (remote worktree detected)");
+    } catch (err) {
+      // EINVAL means it's not a symlink (expected for local worktrees)
+      if (err.code !== "EINVAL") {
+        throw err; // Re-throw if it's a different error
+      }
+      // Otherwise, it's a regular file or directory - proceed
     }
 
     // Check if we're in a worktree by looking for .git being a file (gitdir pointer)
