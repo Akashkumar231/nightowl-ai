@@ -1,0 +1,65 @@
+{
+  "qualityGate": { "status": "OK", "conditions": [] },
+  "issues": [
+    {
+      "key": "AX-001",
+      "rule": "javascript:S1481",
+      "severity": "MINOR",
+      "type": "CODE_SMELL",
+      "status": "OPEN",
+      "component": "demo:src/util/format.js",
+      "line": 12,
+      "message": "Remove the declaration of the unused 'tmp' variable.",
+      "effort": "2min",
+      "tags": ["unused"]
+    },
+    {
+      "key": "AX-002",
+      "rule": "javascript:S1128",
+      "severity": "MINOR",
+      "type": "CODE_SMELL",
+      "status": "OPEN",
+      "component": "demo:src/api/client.js",
+      "line": 3,
+      "message": "Remove this unused import of 'path'.",
+      "effort": "1min",
+      "tags": ["unused"]
+    },
+    {
+      "key": "AX-003",
+      "rule": "javascript:S3776",
+      "severity": "CRITICAL",
+      "type": "CODE_SMELL",
+      "status": "OPEN",
+      "component": "demo:src/core/engine.js",
+      "line": 88,
+      "message": "Refactor this function to reduce its Cognitive Complexity from 41 to the 15 allowed.",
+      "effort": "2h",
+      "tags": ["brain-overload"]
+    },
+    {
+      "key": "AX-004",
+      "rule": "javascript:S2077",
+      "severity": "MAJOR",
+      "type": "VULNERABILITY",
+      "status": "OPEN",
+      "component": "demo:src/db/query.js",
+      "line": 40,
+      "message": "Make sure that formatting this SQL query is safe here.",
+      "effort": "30min",
+      "tags": ["sql", "cwe"]
+    },
+    {
+      "key": "AX-005",
+      "rule": "javascript:S125",
+      "severity": "MAJOR",
+      "type": "CODE_SMELL",
+      "status": "OPEN",
+      "component": "demo:src/util/dates.js",
+      "line": 57,
+      "message": "Remove this commented out code.",
+      "effort": "5min",
+      "tags": ["unused"]
+    }
+  ]
+}

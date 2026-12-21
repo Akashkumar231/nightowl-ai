@@ -1,0 +1,25 @@
+{
+  "name": "nightowl-ai",
+  "version": "1.0.0",
+  "description": "Tech debt night crew: two Omega agents read SonarQube issues each night, pick the safe ones and hand them to Tirion.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/cli.mjs run",
+    "tick": "node --env-file-if-exists=.env src/cli.mjs tick",
+    "init": "node --env-file-if-exists=.env src/cli.mjs init",
+    "status": "node --env-file-if-exists=.env src/cli.mjs status",
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "pretest:coverage": "node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\"",
+    "test:coverage": "node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --test-reporter=spec --test-reporter-destination=stdout \"test/*.test.mjs\"",
+    "sonar": "sonar-scanner"
+  },
+  "dependencies": {
+    "@future-agi/omega-core": "^1.9.0",
+    "@future-agi/omega-memory": "^1.9.0",
+    "@future-agi/omega-sdk": "^1.9.0"
+  }
+}

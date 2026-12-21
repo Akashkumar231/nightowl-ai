@@ -1,0 +1,62 @@
+import { pathToFileURL } from "node:url";
+import { loadConfig } from "./config.mjs";
+import { readJson } from "./files.mjs";
+import { runNight } from "./runner.mjs";
+import { checkDue, epochIdFor, initSchedule, markNightDone, scheduleFile } from "./schedule.mjs";
+
+const USAGE = `Usage: node src/cli.mjs <command>
+
+  init     create state/schedule.json (the first night is the next scheduled slot)
+  tick     run tonight's night if it is due; safe to call from cron every 15 minutes
+  run      run (or resume) a night now, outside the schedule; --epoch <id> resumes a named night
+  status   show the schedule`;
+
+function optionValue(argv, name) {
+  const index = argv.indexOf(name);
+  return index >= 0 ? argv[index + 1] : undefined;
+}
+
+const print = (value) => console.log(JSON.stringify(value, null, 2));
+
+export async function main(argv, config = loadConfig(), now = () => new Date()) {
+  const [command] = argv;
+  switch (command) {
+    case "init": {
+      const { created, schedule } = initSchedule(config.stateDir, config.scheduleHourUtc, now());
+      print({ created, file: scheduleFile(config.stateDir), schedule });
+      return 0;
+    }
+    case "status": {
+      const schedule = readJson(scheduleFile(config.stateDir));
+      print(schedule ? { schedule, ...checkDue(schedule, now()) } : { schedule: null, hint: "run init first" });
+      return 0;
+    }
+    case "tick": {
+      const { schedule } = initSchedule(config.stateDir, config.scheduleHourUtc, now());
+      const due = checkDue(schedule, now());
+      if (!due.due) {
+        print(due);
+        return 0;
+      }
+      const result = await runNight(config, due.epoch, { now });
+      if (result.status === "succeeded" || result.status === "already_finished") {
+        markNightDone(config.stateDir, due.dueAt);
+      }
+      print({ ...due, result: { status: result.status, resumed: result.resumed, logFile: result.logFile } });
+      return result.status === "succeeded" || result.status === "already_finished" ? 0 : 1;
+    }
+    case "run": {
+      const epoch = optionValue(argv, "--epoch") ?? `manual-${epochIdFor(now())}`;
+      const result = await runNight(config, epoch, { now });
+      print({ epoch, ...result });
+      return result.status === "succeeded" || result.status === "already_finished" ? 0 : 1;
+    }
+    default:
+      console.log(USAGE);
+      return command === undefined ? 0 : 2;
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  process.exitCode = await main(process.argv.slice(2));
+}

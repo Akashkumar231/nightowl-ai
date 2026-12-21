@@ -1,0 +1,59 @@
+import { resolve } from "node:path";
+
+function positiveInt(value, fallback) {
+  const parsed = Number.parseInt(value ?? "", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function hourUtc(value, fallback) {
+  const parsed = Number.parseInt(value ?? "", 10);
+  return Number.isInteger(parsed) && parsed >= 0 && parsed <= 23 ? parsed : fallback;
+}
+
+function parseArgs(value) {
+  if (!value) return ["{brief}"];
+  let parsed;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error("TIRION_ARGS must be a JSON array of strings, for example [\"{brief}\"]");
+  }
+  if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== "string")) {
+    throw new Error("TIRION_ARGS must be a JSON array of strings, for example [\"{brief}\"]");
+  }
+  return parsed;
+}
+
+/** Reads every setting from the environment once; nothing else in the project touches process.env. */
+export function loadConfig(env = process.env, cwd = process.cwd()) {
+  const emptyToUndefined = (value) => (value && value.trim() !== "" ? value.trim() : undefined);
+  return {
+    stateDir: resolve(cwd, emptyToUndefined(env.STATE_DIR) ?? "state"),
+    runsDir: resolve(cwd, emptyToUndefined(env.RUNS_DIR) ?? "runs"),
+    handoffDir: resolve(cwd, emptyToUndefined(env.HANDOFF_DIR) ?? "handoffs"),
+    sonar: {
+      url: emptyToUndefined(env.SONAR_URL)?.replace(/\/+$/, ""),
+      token: emptyToUndefined(env.SONAR_TOKEN),
+      projectKey: emptyToUndefined(env.SONAR_PROJECT_KEY),
+      fixtureFile: emptyToUndefined(env.SONAR_FIXTURE)
+        ? resolve(cwd, env.SONAR_FIXTURE.trim())
+        : undefined
+    },
+    limits: {
+      maxHandoffs: positiveInt(env.MAX_HANDOFFS, 5),
+      maxEffortMinutes: positiveInt(env.MAX_EFFORT_MINUTES, 30),
+      resubmitAfterDays: positiveInt(env.RESUBMIT_AFTER_DAYS, 7),
+      maxAttempts: positiveInt(env.MAX_ATTEMPTS, 3)
+    },
+    scheduleHourUtc: hourUtc(env.SCHEDULE_HOUR_UTC, 2),
+    liveModel: emptyToUndefined(env.OMEGA_LIVE_MODEL),
+    tirion: {
+      command: emptyToUndefined(env.TIRION_COMMAND),
+      args: parseArgs(env.TIRION_ARGS)
+    },
+    github: {
+      repo: emptyToUndefined(env.GITHUB_REPO)
+    },
+    env
+  };
+}
