@@ -1,0 +1,48 @@
+[Unit]
+Description=NightOwl AI - Autonomous Code Remediation Workflow
+Documentation=https://github.com/user/nightowl-ai
+After=network.target
+
+[Service]
+# Service configuration
+Type=simple
+User=nightowl
+Group=nightowl
+WorkingDirectory=/opt/nightowl-ai
+
+# Load environment from file
+EnvironmentFile=/opt/nightowl-ai/.env
+
+# Startup command: start dashboard and autonomous workflow
+ExecStart=/usr/bin/node /opt/nightowl-ai/src/dashboard-server.mjs
+
+# Optional: start autonomous workflow in background
+# Note: Dashboard runs in foreground; autonomous runs as background job
+# To run autonomous: ExecStartPost=/usr/bin/node /opt/nightowl-ai/src/cli.mjs auto
+
+# Restart policy
+Restart=always
+RestartSec=10
+
+# Process management
+KillMode=mixed
+KillSignal=SIGTERM
+
+# Resource limits
+MemoryLimit=2G
+CPUQuota=200%
+
+# Security settings
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/nightowl-ai/state
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=nightowl-ai
+
+[Install]
+WantedBy=multi-user.target

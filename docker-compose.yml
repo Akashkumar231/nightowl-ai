@@ -1,0 +1,74 @@
+version: '3.8'
+
+services:
+  nightowl:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nightowl-ai
+    ports:
+      - \"3000:3000\"
+    environment:
+      # SonarQube Configuration (REQUIRED - update these)
+      SONAR_URL: ${SONAR_URL:-https://sonarqube.example.com}
+      SONAR_TOKEN: ${SONAR_TOKEN}
+      SONAR_PROJECT_KEY: ${SONAR_PROJECT_KEY:-akashkumar231_yadav}
+      
+      # Target Repository (REQUIRED - update this)
+      TARGET_REPOSITORY_URL: ${TARGET_REPOSITORY_URL}
+      
+      # Schedule Configuration
+      SCHEDULE_HOUR_UTC: ${SCHEDULE_HOUR_UTC:-2}
+      SCAN_INTERVAL_MINUTES: ${SCAN_INTERVAL_MINUTES:-10}
+      NIGHT_SHIFT_DURATION_HOURS: ${NIGHT_SHIFT_DURATION_HOURS:-6}
+      
+      # Safety Limits
+      MAX_HANDOFFS: ${MAX_HANDOFFS:-5}
+      MAX_EFFORT_MINUTES: ${MAX_EFFORT_MINUTES:-30}
+      RESUBMIT_AFTER_DAYS: ${RESUBMIT_AFTER_DAYS:-7}
+      MAX_ATTEMPTS: ${MAX_ATTEMPTS:-3}
+      
+      # State Directories
+      STATE_DIR: ${STATE_DIR:-state}
+      RUNS_DIR: ${RUNS_DIR:-runs}
+      HANDOFF_DIR: ${HANDOFF_DIR:-handoffs}
+      
+      # Dashboard Port
+      DASHBOARD_PORT: ${DASHBOARD_PORT:-3000}
+    
+    volumes:
+      # Persistent state storage
+      - nightowl-state:/app/state
+      # Optional: persistent logs
+      - nightowl-logs:/app/runs
+    
+    # Restart policy
+    restart: unless-stopped
+    
+    # Health check configuration
+    healthcheck:
+      test: [\"CMD\", \"node\", \"-e\", \"require('node:http').get('http://localhost:3000/api/info', (res) => process.exit(res.statusCode === 200 ? 0 : 1))\"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    
+    # Resource limits (optional)
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '1'
+          memory: 1G
+
+volumes:
+  nightowl-state:
+    driver: local
+  nightowl-logs:
+    driver: local
+
+networks:
+  default:
+    name: nightowl-network
