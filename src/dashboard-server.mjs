@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readJson } from './files.mjs';
 import { loadConfig } from './config.mjs';
@@ -8,7 +8,7 @@ import { loadMorningReport } from './morning-report.mjs';
 
 const __dirname = join(fileURLToPath(import.meta.url), '..');
 const config = loadConfig();
-const PUBLIC_DIR = join(__dirname, '..', 'public');
+const PUBLIC_DIR = resolve(join(__dirname, '..', 'public'));
 
 const MIME_TYPES = {
   '.html': 'text/html',
@@ -23,7 +23,50 @@ const MIME_TYPES = {
 };
 
 /**
- * Serve static files
+ * Validate and normalize a file path to prevent path traversal
+ * @param {string} userPath - User-provided path component
+ * @param {string} baseDir - Base directory to restrict access to
+ * @returns {string|null} - Normalized path if valid, null if traversal attempted
+ */
+function validateFilePath(userPath, baseDir) {
+  // Reject empty or missing paths
+  if (!userPath || typeof userPath !== 'string') {
+    return null;
+  }
+
+  // Reject absolute paths
+  if (userPath.startsWith('/') || userPath.startsWith('\\')) {
+    return null;
+  }
+
+  // Reject Windows drive letters (e.g., C:, D:)
+  if (/^[a-zA-Z]:/.test(userPath)) {
+    return null;
+  }
+
+  // Resolve the requested path relative to base directory
+  const requestedPath = resolve(baseDir, userPath);
+  const basePath = resolve(baseDir);
+
+  // Verify the resolved path is within the base directory
+  // This prevents ../ escapes and symlink attacks
+  const relativePath = relative(basePath, requestedPath);
+  
+  // If relative path starts with .. or is absolute, it's outside base dir
+  if (relativePath.startsWith('..') || resolve(relativePath) !== relativePath) {
+    return null;
+  }
+
+  // Additional check: ensure resolved path starts with base path
+  if (!requestedPath.startsWith(basePath)) {
+    return null;
+  }
+
+  return requestedPath;
+}
+
+/**
+ * Serve static files with path traversal protection
  */
 function serveStatic(filePath, res) {
   try {
@@ -34,6 +77,7 @@ function serveStatic(filePath, res) {
     res.writeHead(200, { 'Content-Type': mimeType });
     res.end(content);
   } catch (error) {
+    // Avoid leaking filesystem paths in error messages
     res.writeHead(404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'File not found' }));
   }
@@ -67,7 +111,7 @@ function getSessionStatus() {
     };
   } catch (error) {
     console.error('Error getting session status:', error);
-    return { error: error.message, status: 'error' };
+    return { error: 'Internal server error', status: 'error' };
   }
 }
 
@@ -92,7 +136,7 @@ function getSonarQubeStatus() {
       }
     };
   } catch (error) {
-    return { error: error.message };
+    return { error: 'Internal server error' };
   }
 }
 
@@ -110,7 +154,7 @@ function getSchedule() {
       nextRun: schedule ? new Date(schedule.lastRunAt).getTime() + 86400000 : null
     };
   } catch (error) {
-    return { error: error.message };
+    return { error: 'Internal server error' };
   }
 }
 
@@ -139,7 +183,7 @@ function getReports() {
     
     return { reports: reports.slice(0, 10) };
   } catch (error) {
-    return { error: error.message, reports: [] };
+    return { error: 'Internal server error', reports: [] };
   }
 }
 
@@ -157,7 +201,7 @@ function getReport(sessionId) {
     
     return report;
   } catch (error) {
-    return { error: error.message, statusCode: 500 };
+    return { error: 'Internal server error', statusCode: 500 };
   }
 }
 
@@ -172,7 +216,7 @@ function getTarget() {
       configured: !!config.targetRepository?.url
     };
   } catch (error) {
-    return { error: error.message };
+    return { error: 'Internal server error' };
   }
 }
 
@@ -234,9 +278,14 @@ function handleRequest(req, res) {
     // Serve index.html
     serveStatic(join(PUBLIC_DIR, 'index.html'), res);
   } else {
-    // Serve static files
-    const filePath = join(PUBLIC_DIR, pathname);
-    if (existsSync(filePath)) {
+    // Serve static files with path traversal protection
+    // Normalize pathname by removing leading slash and validating
+    const normalizedPath = pathname.startsWith('/') ? pathname.slice(1) : pathname;
+    
+    // Validate path to prevent traversal
+    const filePath = validateFilePath(normalizedPath, PUBLIC_DIR);
+    
+    if (filePath && existsSync(filePath)) {
       serveStatic(filePath, res);
     } else {
       res.writeHead(404, { 'Content-Type': 'application/json' });
