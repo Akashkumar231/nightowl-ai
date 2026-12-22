@@ -84,19 +84,19 @@ export async function main(argv, config = null, now = () => new Date()) {
       return result.status === "succeeded" || result.status === "already_finished" ? 0 : 1;
     }
     case "run": {
-      const epoch = optionValue(commandArgv, "--epoch") ?? `manual-${epochIdFor(now())}`;
+      const epoch = optionValue(argv, "--epoch") ?? `manual-${epochIdFor(now())}`;
       const result = await runNight(config, epoch, { now });
       print({ epoch, ...result });
       return result.status === "succeeded" || result.status === "already_finished" ? 0 : 1;
     }
     case "auto": {
-      const resumeSessionId = optionValue(commandArgv, "--resume");
+      const resumeSessionId = optionValue(argv, "--resume");
       const result = await runAutonomous(config, { resumeSessionId, now });
       print(result);
       return result.success ? 0 : 1;
     }
     case "report": {
-      const sessionId = optionValue(commandArgv, "--session");
+      const sessionId = optionValue(argv, "--session");
       if (!sessionId) {
         console.error("Error: --session <sessionId> is required");
         return 1;

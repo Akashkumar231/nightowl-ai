@@ -70,18 +70,34 @@ jobs:
       
       - name: Run autonomous analysis (1-hour window)
         id: analysis
+        shell: bash
         run: |
-          node -e "
-          import('./src/cli.mjs').then(async ({main}) => {
-            console.log('Starting 1-hour autonomous analysis session...');
-            const result = await main(['auto'], null, () => new Date());
-            console.log('Session complete:', result.sessionId);
-            console.log('ANALYSIS_SESSIONID=' + result.sessionId);
-            console.log('PROPOSAL_COUNT=' + (result.proposalCount || 0));
-            console.log('ANALYSIS_TICKS=' + (result.ticks || 0));
-            console.log('ANALYSIS_DURATION_MS=' + (result.durationMs || 0));
-          });
-          " >> $GITHUB_OUTPUT
+          node --input-type=module << 'EOF'
+          import { appendFileSync } from 'node:fs';
+          import { loadConfig } from './src/config.mjs';
+          import { runAutonomous } from './src/autonomous.mjs';
+
+          console.log('Starting 1-hour autonomous analysis session...');
+          const result = await runAutonomous(loadConfig(), { now: () => new Date() });
+          console.log('Session complete:', result.sessionId);
+
+          const durationMs = result.startedAt && result.endedAt
+            ? new Date(result.endedAt).getTime() - new Date(result.startedAt).getTime()
+            : 0;
+          const outputs = {
+            sessionId: result.sessionId,
+            proposalCount: result.proposalCount || 0,
+            ANALYSIS_SESSIONID: result.sessionId,
+            PROPOSAL_COUNT: result.proposalCount || 0,
+            ANALYSIS_TICKS: result.ticks || 0,
+            ANALYSIS_DURATION_MS: durationMs
+          };
+          if (process.env.GITHUB_OUTPUT) {
+            const lines = Object.entries(outputs).map(([key, value]) => `${key}=${value}`);
+            appendFileSync(process.env.GITHUB_OUTPUT, lines.join('\n') + '\n');
+          }
+          process.exit(result.success ? 0 : 1);
+          EOF
       
       - name: Upload proposal artifacts
         if: success()
@@ -143,42 +159,52 @@ jobs:
           path: state/proposals/
       
       - name: Validate approval and execute
+        shell: bash
+        env:
+          APPROVER: ${{ github.actor }}
+          RUN_ID: ${{ github.run_id }}
         run: |
-          node -e "
-          import('src/integrations/github-approval-bridge.mjs').then(bridge => {
-            const ctx = {
-              actor: '${{ github.actor }}',
-              runId: '${{ github.run_id }}',
-              environment: 'nightowl-remediation-approval'
-            };
-            
-            if (!bridge.validateGitHubContext(ctx)) {
-              throw new Error('Invalid GitHub approval context');
-            }
-            
-            console.log('✅ Approval validated from: ${{ github.actor }}');
-            console.log('✅ Proceeding with remediation execution');
-          });
-          "
+          node --input-type=module << 'EOF'
+          import { validateGitHubContext } from './src/integrations/github-approval-bridge.mjs';
+
+          const ctx = {
+            actor: process.env.APPROVER,
+            runId: process.env.RUN_ID,
+            environment: 'nightowl-remediation-approval'
+          };
+          if (!validateGitHubContext(ctx)) {
+            throw new Error('Invalid GitHub approval context');
+          }
+          console.log('Approval validated from: ' + ctx.actor);
+          console.log('Proceeding with remediation execution');
+          EOF
       
       - name: Execute approved remediations (6-hour window)
+        shell: bash
+        env:
+          SESSION_ID: ${{ needs.analyze-and-propose.outputs.sessionId }}
         run: |
-          node -e "
-          import('./src/cli.mjs').then(async ({main}) => {
-            const result = await main(['run', '--session', '${{ needs.analyze-and-propose.outputs.sessionId }}'], null, () => new Date());
-            process.exit(result.status === 'succeeded' || result.status === 'already_finished' ? 0 : 1);
-          });
-          "
+          node --input-type=module << 'EOF'
+          import { main } from './src/cli.mjs';
+
+          // main() returns the exit code (0 = succeeded or already finished).
+          const code = await main(['run', '--session', process.env.SESSION_ID]);
+          process.exit(code);
+          EOF
       
       - name: Generate morning report
         if: always()
+        shell: bash
+        env:
+          SESSION_ID: ${{ needs.analyze-and-propose.outputs.sessionId }}
         run: |
-          node -e "
-          import('./src/cli.mjs').then(async ({main}) => {
-            const result = await main(['report', '--session', '${{ needs.analyze-and-propose.outputs.sessionId }}'], null, () => new Date());
-            process.exit(result.returnCode || 0);
-          });
-          "
+          node --input-type=module << 'EOF'
+          import { main } from './src/cli.mjs';
+
+          // main() returns the exit code (0 = report loaded).
+          const code = await main(['report', '--session', process.env.SESSION_ID]);
+          process.exit(code);
+          EOF
       
       - name: Upload morning reports
         if: always()
@@ -193,7 +219,7 @@ jobs:
     name: Handle Approval Rejection
     runs-on: ubuntu-latest
     if: failure() && needs.request-approval.result == 'failure'
-    needs: request-approval
+    needs: [analyze-and-propose, request-approval]
     
     steps:
       - name: Log rejection
