@@ -72,7 +72,7 @@ jobs:
         id: analysis
         run: |
           node -e "
-          import('src/cli.mjs').then(async ({main}) => {
+          import('./src/cli.mjs').then(async ({main}) => {
             console.log('Starting 6-hour autonomous analysis session...');
             const result = await main(['auto'], null, () => new Date());
             console.log('Session complete:', result.sessionId);
@@ -145,7 +145,7 @@ jobs:
       - name: Validate approval and execute
         run: |
           node -e "
-          import('src/integrations/github-approval-bridge.mjs').then(bridge => {
+          import('./src/integrations/github-approval-bridge.mjs').then(bridge => {
             const ctx = {
               actor: '${{ github.actor }}',
               runId: '${{ github.run_id }}',
@@ -164,7 +164,7 @@ jobs:
       - name: Execute approved remediations (6-hour window)
         run: |
           node -e "
-          import('src/cli.mjs').then(async ({main}) => {
+          import('./src/cli.mjs').then(async ({main}) => {
             const result = await main(['run', '--session', '${{ needs.analyze-and-propose.outputs.sessionId }}'], null, () => new Date());
             process.exit(result.status === 'succeeded' || result.status === 'already_finished' ? 0 : 1);
           });
@@ -174,7 +174,7 @@ jobs:
         if: always()
         run: |
           node -e "
-          import('src/cli.mjs').then(async ({main}) => {
+          import('./src/cli.mjs').then(async ({main}) => {
             const result = await main(['report', '--session', '${{ needs.analyze-and-propose.outputs.sessionId }}'], null, () => new Date());
             process.exit(result.returnCode || 0);
           });
