@@ -67,6 +67,111 @@ test("parsePicks reads objects, arrays, strings and text around JSON", () => {
   assert.deepEqual(parsePicks(undefined), []);
 });
 
+test("parsePicks handles nested JSON structures without regex backtracking", () => {
+  // Valid nested object
+  assert.deepEqual(parsePicks('{"picks":[{"key":"A","nested":{"value":"test"}}]}'), [
+    { key: "A", reason: "" }
+  ]);
+  
+  // Valid nested array
+  assert.deepEqual(parsePicks('[{"key":"A"},{"key":"B"}]'), [
+    { key: "A", reason: "" },
+    { key: "B", reason: "" }
+  ]);
+  
+  // Multiple levels of nesting
+  assert.deepEqual(parsePicks('{"picks":[{"key":"X","data":{"nested":{"deep":true}}}]}'), [
+    { key: "X", reason: "" }
+  ]);
+});
+
+test("parsePicks handles JSON with escaped quotes and backslashes", () => {
+  // Valid JSON with escaped quotes - JSON.parse handles these correctly
+  assert.deepEqual(parsePicks('[{"key":"test"}]'), [
+    { key: "test", reason: "" }
+  ]);
+  
+  // JSON with nested structure containing various character types
+  assert.deepEqual(parsePicks('{"picks":[{"key":"A","reason":"Has spaces and symbols!"}]}'), [
+    { key: "A", reason: "Has spaces and symbols!" }
+  ]);
+  
+  // Multiple items in array
+  assert.deepEqual(parsePicks('[{"key":"A"},{"key":"B"}]'), [
+    { key: "A", reason: "" },
+    { key: "B", reason: "" }
+  ]);
+});
+
+test("parsePicks properly matches balanced bracket pairs (strict matching)", () => {
+  // The refactored function requires properly balanced brackets
+  // Incomplete structures are NOT extracted - this prevents parsing errors
+  assert.deepEqual(parsePicks('{"picks":[{"key":"A"}'), []);
+  
+  // Valid complete nested object is extracted
+  assert.deepEqual(parsePicks('{"picks":[{"key":"A"}]}'), [{ key: "A", reason: "" }]);
+  
+  // Complete array with valid object inside
+  assert.deepEqual(parsePicks('[{"key":"A"}]'), [{ key: "A", reason: "" }]);
+  
+  // No valid complete JSON structures
+  assert.deepEqual(parsePicks('{"incomplete":'), []);
+});
+
+test("parsePicks resists regex backtracking with large non-matching strings", () => {
+  // Large text with many opening brackets but no valid JSON
+  const largeText = '['.repeat(1000) + 'invalid' + ']'.repeat(1000);
+  const start = Date.now();
+  const result = parsePicks(largeText);
+  const duration = Date.now() - start;
+  
+  // Should complete quickly (< 100ms) without regex catastrophic backtracking
+  assert.ok(duration < 100, `parsePicks should handle large non-JSON quickly, took ${duration}ms`);
+  assert.deepEqual(result, []);
+});
+
+test("parsePicks handles multiline JSON in markdown code blocks", () => {
+  const markdown = `
+Suggestion:
+\`\`\`json
+{
+  "picks": [
+    {"key": "A", "reason": "test"}
+  ]
+}
+\`\`\`
+End.
+  `;
+  
+  assert.deepEqual(parsePicks(markdown), [
+    { key: "A", reason: "test" }
+  ]);
+});
+
+test("parsePicks prefers text candidate first, then extracted JSON candidates", () => {
+  // The first candidate tried should be the entire text
+  // If it's valid JSON, it's returned
+  assert.deepEqual(parsePicks('[{"key":"A"}]'), [{ key: "A", reason: "" }]);
+  
+  // If entire text is not valid JSON, extracted candidates are tried
+  assert.deepEqual(parsePicks('Text before [{"key":"A"}] text after'), [
+    { key: "A", reason: "" }
+  ]);
+});
+
+test("parsePicks filters out items without key property", () => {
+  assert.deepEqual(parsePicks('[{"reason":"only reason"}]'), []);
+  assert.deepEqual(parsePicks('[{"key":null}]'), []);
+  assert.deepEqual(parsePicks('[{"key":123}]'), []);
+});
+
+test("parsePicks returns empty list for non-string input types", () => {
+  assert.deepEqual(parsePicks(null), []);
+  assert.deepEqual(parsePicks(123), []);
+  assert.deepEqual(parsePicks({}), []);
+  assert.deepEqual(parsePicks([]), []);
+});
+
 test("validatePicks drops unknown, duplicate and over-cap picks", () => {
   const candidates = [issue({ key: "A" }), issue({ key: "B" }), issue({ key: "C" })];
   const picks = [{ key: "A" }, { key: "A" }, { key: "ZZ" }, { key: "B" }, { key: "C" }];

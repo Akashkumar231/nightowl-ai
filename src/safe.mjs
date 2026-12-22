@@ -60,7 +60,57 @@ export function digestOf(candidates) {
 /** Reads the triage agent's answer. Accepts {"picks":[...]}, a bare array, strings or {key} objects. */
 export function parsePicks(text) {
   if (typeof text !== "string") return [];
-  const candidates = [text, ...[...text.matchAll(/[[{][\s\S]*[\]}]/g)].map((match) => match[0])];
+  
+  const candidates = [text];
+  
+  // Extract potential JSON objects/arrays by scanning for matching brackets.
+  // Avoid regex backtracking by using character-by-character depth counting.
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (char !== '[' && char !== '{') continue;
+    
+    const closingChar = char === '[' ? ']' : '}';
+    let depth = 1;
+    let inString = false;
+    let escapeNext = false;
+    let j = i + 1;
+    
+    while (j < text.length) {
+      const c = text[j];
+      
+      if (escapeNext) {
+        escapeNext = false;
+        j++;
+        continue;
+      }
+      
+      if (c === '\\' && inString) {
+        escapeNext = true;
+        j++;
+        continue;
+      }
+      
+      if (c === '"') {
+        inString = !inString;
+        j++;
+        continue;
+      }
+      
+      if (!inString) {
+        if (c === char) depth++;
+        else if (c === closingChar) {
+          depth--;
+          if (depth === 0) {
+            candidates.push(text.substring(i, j + 1));
+            break;
+          }
+        }
+      }
+      
+      j++;
+    }
+  }
+  
   for (const candidate of candidates) {
     let parsed;
     try {
