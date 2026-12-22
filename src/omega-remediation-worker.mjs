@@ -70,14 +70,7 @@ export function loadTaskCheckpoint(checkpointDir, taskId) {
  */
 export function saveTaskCheckpoint(checkpointDir, taskId, checkpoint) {
   const path = join(checkpointDir, `${taskId}.json`);
-  const tmpPath = `${path}.tmp`;
-  writeFileSync(tmpPath, JSON.stringify(checkpoint, null, 2));
-  // Simple atomic write for Node.js (Windows rename is atomic)
-  if (existsSync(path)) {
-    writeFileSync(path, JSON.stringify(checkpoint, null, 2));
-  } else {
-    writeFileSync(path, JSON.stringify(checkpoint, null, 2));
-  }
+  writeFileSync(path, JSON.stringify(checkpoint, null, 2));
 }
 
 /**

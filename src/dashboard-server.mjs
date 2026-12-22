@@ -264,6 +264,12 @@ function handleRequest(req, res) {
     res.end(JSON.stringify(getReports()));
   } else if (pathname.startsWith('/api/reports/')) {
     const sessionId = pathname.replace('/api/reports/', '');
+    // Validate sessionId to prevent path traversal
+    if (!sessionId || !/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Invalid session ID' }));
+      return;
+    }
     const report = getReport(sessionId);
     const statusCode = report.statusCode || 200;
     res.writeHead(statusCode, { 'Content-Type': 'application/json' });
