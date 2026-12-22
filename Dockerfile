@@ -28,8 +28,12 @@ COPY src/ src/
 COPY package*.json ./
 COPY --from=builder /app/node_modules node_modules/
 
-# Create state directory
-RUN mkdir -p state/autonomous/logs state/epochs
+# Create state directory with proper ownership
+RUN mkdir -p state/autonomous/logs state/epochs && \
+    chown -R node:node /app
+
+# Run as non-root user
+USER node
 
 # Default command: run autonomous workflow
 CMD ["node", "--env-file-if-exists=.env", "src/cli.mjs", "auto"]
