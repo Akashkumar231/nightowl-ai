@@ -259,6 +259,24 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      # TIRION_COMMAND is run directly (no shell), so it must be one executable on PATH or an absolute path.
+      # GitHub-hosted runners do not ship a Tirion CLI: install it in a step above this one if it is missing.
+      - name: Check Tirion CLI is installed
+        id: tirion_cli
+        shell: bash
+        env:
+          CONFIGURED_COMMAND: ${{ vars.TIRION_COMMAND || secrets.TIRION_COMMAND }}
+        run: |
+          if [ -z "$CONFIGURED_COMMAND" ]; then
+            echo "::error title=CONFIG_MISSING::TIRION_COMMAND is not configured. Add it under Settings > Secrets and variables > Actions > Variables (and TIRION_ARGS, a JSON array, if needed)."
+            exit 1
+          fi
+          if ! command -v "$CONFIGURED_COMMAND" >/dev/null 2>&1; then
+            echo "::error title=TIRION_NOT_INSTALLED::The configured Tirion command was not found on this runner. Add a step that installs the Tirion CLI before this check, or set TIRION_COMMAND to an executable that exists on the runner. It must be a single executable name or path with no arguments; put arguments in TIRION_ARGS."
+            exit 1
+          fi
+          echo "Tirion CLI found on the runner."
+
       - name: Download proposals
         id: download
         continue-on-error: true
