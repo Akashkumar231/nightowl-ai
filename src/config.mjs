@@ -71,7 +71,7 @@ export function loadConfig(env = process.env, cwd = process.cwd(), overrides = {
     },
     scheduleHourUtc: hourUtc(env.SCHEDULE_HOUR_UTC, 2),
     scanIntervalMinutes: positiveInt(env.SCAN_INTERVAL_MINUTES, 10),
-    nightShiftDurationHours: positiveInt(env.NIGHT_SHIFT_DURATION_HOURS, 6),
+    nightShiftDurationHours: positiveInt(env.NIGHT_SHIFT_DURATION_HOURS, 1),
     liveModel: emptyToUndefined(env.OMEGA_LIVE_MODEL),
     tirion: {
       command: emptyToUndefined(env.TIRION_COMMAND),

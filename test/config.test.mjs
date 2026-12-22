@@ -29,3 +29,19 @@ const sonarUrlTestCases = [
 sonarUrlTestCases.forEach(([description, input, expected]) => {
   testSonarUrl(description, input, expected);
 });
+
+test("loadConfig defaults the autonomous scan duration to 1 hour", () => {
+  const config = loadConfig({}, ".");
+  assert.equal(config.nightShiftDurationHours, 1);
+  assert.equal(config.nightShiftDurationHours * 60 * 60 * 1000, 3_600_000);
+});
+
+test("loadConfig honors NIGHT_SHIFT_DURATION_HOURS override", () => {
+  const config = loadConfig({ NIGHT_SHIFT_DURATION_HOURS: "6" }, ".");
+  assert.equal(config.nightShiftDurationHours, 6);
+});
+
+test("loadConfig falls back to 1 hour for an invalid NIGHT_SHIFT_DURATION_HOURS", () => {
+  assert.equal(loadConfig({ NIGHT_SHIFT_DURATION_HOURS: "0" }, ".").nightShiftDurationHours, 1);
+  assert.equal(loadConfig({ NIGHT_SHIFT_DURATION_HOURS: "abc" }, ".").nightShiftDurationHours, 1);
+});

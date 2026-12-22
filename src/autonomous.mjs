@@ -86,10 +86,10 @@ function saveSessionState(stateDir, sessionId, state) {
 }
 
 /**
- * Run the autonomous six-hour workflow.
+ * Run the autonomous workflow (one hour by default).
  * 
  * Configuration:
- * - config.nightShiftDurationHours: how long to run (default 6)
+ * - config.nightShiftDurationHours: how long to run (default 1)
  * - config.scanIntervalMinutes: delay between ticks (default 10)
  * 
  * Returns { sessionId, startedAt, endedAt, ticks, succeeded, failed, reason }.

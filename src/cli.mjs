@@ -13,7 +13,7 @@ const USAGE = `Usage: node src/cli.mjs <command>
   tick      run tonight's night if it is due; safe to call from cron every 15 minutes
   run       run (or resume) a night now, outside the schedule; --epoch <id> resumes a named night
   status    show the schedule
-  auto      run six-hour autonomous workflow; --resume <sessionId> to resume a session
+  auto      run one-hour autonomous workflow (NIGHT_SHIFT_DURATION_HOURS); --resume <sessionId> to resume a session
   report    generate morning report for a session; --session <sessionId> required`;
 
 function optionValue(argv, name) {
