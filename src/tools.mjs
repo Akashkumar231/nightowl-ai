@@ -4,7 +4,7 @@ import { fetchOpenIssues, fetchQualityGate } from "./sonar.mjs";
 import { handOff } from "./tirion.mjs";
 import { remediateIssuesSerial } from "./integrations/tirion-worker.mjs";
 import { writeJsonAtomic } from "./files.mjs";
-import { acceptedFile } from "./proposals.mjs";
+import { acceptedFile, recordScan } from "./proposals.mjs";
 
 /**
  * The three tools the night workflow calls as tool steps. The agents are offered none of them: the
@@ -19,6 +19,7 @@ export function createTools({ config, ledger, fetchImpl = fetch, now = () => new
       const issues = await fetchOpenIssues(config.sonar, fetchImpl);
       const recent = await ledger.recentKeys(config.limits.resubmitAfterDays, now());
       const candidates = pickCandidates(issues, config.limits, recent);
+      recordScan(config, epoch, { totalOpen: issues.length, candidateCount: candidates.length });
       return {
         epoch,
         totalOpen: issues.length,
@@ -33,7 +34,11 @@ export function createTools({ config, ledger, fetchImpl = fetch, now = () => new
     name: "quality_gate",
     description: "Read the SonarQube quality gate status of the project.",
     inputSchema: { epoch: "string" },
-    execute: async ({ epoch }) => ({ epoch, ...(await fetchQualityGate(config.sonar, fetchImpl)) })
+    execute: async ({ epoch }) => {
+      const gate = await fetchQualityGate(config.sonar, fetchImpl);
+      recordScan(config, epoch, { gateStatus: gate.status });
+      return { epoch, ...gate };
+    }
   });
 
   const handoffToTirion = tool({

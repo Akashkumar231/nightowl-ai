@@ -20,6 +20,8 @@ export async function executeSession(
   { githubContext, dir = proposalDir(config), now = () => new Date(), handOffImpl = handOff, remediateImpl = remediateIssuesSerial } = {}
 ) {
   const startedAt = now().toISOString();
+  // Facts carried by the downloaded proposals (the analysis job's state is not available here).
+  let known = {};
 
   const finish = (outcome, message, { execution, approvals = [], results = [] } = {}) => {
     const ok = SUCCESS.has(outcome);
@@ -47,7 +49,8 @@ export async function executeSession(
         outcome,
         startedAt,
         finishedAt: now().toISOString(),
-        error: ok ? null : message
+        error: ok ? null : message,
+        ...known
       });
     }
     return { sessionId, outcome, ok, message, results };
@@ -65,11 +68,23 @@ export async function executeSession(
     const outcome = check.code === "PROPOSAL_INVALID" ? OUTCOMES.PROPOSALS_INVALID : OUTCOMES.ARTIFACT_MISSING;
     return finish(outcome, check.message);
   }
+  known = { proposalCount: check.proposals.length };
+  const scan = check.proposals.find((proposal) => proposal.scan)?.scan;
+  if (scan) known.scan = { ...scan, gateStatus: check.proposals[0].gateStatus ?? "NONE" };
 
   if (!validateGitHubContext(githubContext)) {
     return finish(OUTCOMES.APPROVAL_NOT_GRANTED, "Human approval was not granted: the GitHub approval context (actor, run id, environment) is incomplete.");
   }
   const approvals = check.proposals.map((proposal) => recordGitHubApprovalDecision(proposal, "approved", githubContext));
+
+  // Without a Tirion command nothing can change code. Failing here keeps a no-op run from looking green.
+  if (!config.tirion?.command) {
+    return finish(
+      OUTCOMES.CONFIG_MISSING,
+      "CONFIG_MISSING: TIRION_COMMAND is not configured. Set the TIRION_COMMAND variable or secret (and TIRION_ARGS if needed); no remediation was run.",
+      { approvals }
+    );
+  }
 
   const picks = check.proposals.map(({ issue, reason }) => ({ issue, reason }));
   const context = { epoch: sessionId, gateStatus: check.proposals[0].gateStatus ?? "NONE" };

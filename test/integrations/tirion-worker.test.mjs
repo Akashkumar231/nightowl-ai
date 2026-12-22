@@ -59,6 +59,17 @@ test("remediateIssue throws if GitHub config missing", async () => {
   }
 });
 
+// A missing TIRION_COMMAND must fail loudly, never end as a silent no_changes
+test("remediateIssue fails with CONFIG_MISSING when TIRION_COMMAND is not configured", async () => {
+  const issue = { key: "AX-001", rule: "S1234", severity: "MINOR", type: "CODE_SMELL", component: "src/app.js", message: "Test", effort: "5min" };
+  const context = { epoch: "night-1", gateStatus: "OK", reason: "Test" };
+  for (const tirion of [undefined, {}, { command: undefined, args: ["{brief}"] }]) {
+    const result = await remediateIssue(issue, context, { github: { repo: "owner/repo" }, tirion });
+    assert.equal(result.status, "failed");
+    assert.match(result.error, /CONFIG_MISSING: TIRION_COMMAND is not configured/);
+  }
+});
+
 // Test that remediateIssue validates inputs
 test("remediateIssue validates issue object", async () => {
   const context = { epoch: "night-1", gateStatus: "OK" };

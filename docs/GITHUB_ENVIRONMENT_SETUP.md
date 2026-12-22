@@ -92,12 +92,15 @@ GitHub Actions requires credentials to connect to SonarQube and the target repos
 
 #### Token for the target repository (pull requests)
 
-**GH_TOKEN** (the `ghToken` run input, or the `SPRINGPETCLINIC_PAT` / `GH_TOKEN` secret)
+**GH_TOKEN** (the `SPRINGPETCLINIC_PAT` or `GH_TOKEN` secret)
 - Purpose: lets the execute stage push `fix/sonarqube-*` branches and open pull requests in `GITHUB_REPO`
-- Resolution order: `ghToken` input, then `SPRINGPETCLINIC_PAT`, then `GH_TOKEN` secret. `GITHUB_TOKEN` is not used, because it cannot write to another repository
+- Resolution order: `SPRINGPETCLINIC_PAT`, then `GH_TOKEN` secret. There is no token input: dispatch inputs are stored and shown in plain text, so `SONAR_TOKEN` and `GH_TOKEN` are read from secrets only. `GITHUB_TOKEN` is not used, because it cannot write to another repository
 - Scope: a fine-grained token limited to the target repository, with Contents and Pull requests set to read and write
-- Prefer a secret over the input: dispatch inputs are visible to anyone who can read the run. The workflow masks the value in logs and never prints it
-- Only needed when `GITHUB_REPO` is set; without it briefs are written and no pull requests are opened
+- The workflow masks the value in logs and never prints it
+- Only needed when `GITHUB_REPO` is set; without it no pull requests are opened
+
+**TIRION_COMMAND** (repository variable `vars.TIRION_COMMAND` or secret) and **TIRION_ARGS** (JSON array, variable or secret)
+- Required: the analysis and execute jobs fail with `CONFIG_MISSING` when `TIRION_COMMAND` is not set, so a run can't end green without Tirion having run
 
 #### Optional Secrets
 

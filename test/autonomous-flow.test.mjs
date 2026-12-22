@@ -21,7 +21,8 @@ test("run-on-start analysis ends with one clear outcome and feeds the execution 
         RUNS_DIR: join(root, "runs"),
         HANDOFF_DIR: join(root, "handoffs"),
         SONAR_FIXTURE: FIXTURE,
-        NIGHT_SHIFT_RUN_ON_START: "true"
+        NIGHT_SHIFT_RUN_ON_START: "true",
+        TIRION_COMMAND: "tirion"
       },
       root
     );
@@ -36,6 +37,10 @@ test("run-on-start analysis ends with one clear outcome and feeds the execution 
     const sessionDir = sessionDirFor(config, result.sessionId);
     assert.equal(readJson(join(sessionDir, "meta.json")).outcome, result.outcome);
     assert.ok(existsSync(join(sessionDir, "morning-report.json")));
+    const analyzed = readJson(join(sessionDir, "morning-report.json"));
+    assert.ok(analyzed.sonarQube.issues.total > 0, "report must carry the scanned issue count");
+    assert.ok(analyzed.sonarQube.issues.candidates >= result.proposalCount);
+    assert.equal(analyzed.approvals.total, result.proposalCount);
 
     const dir = proposalDir(config);
     const files = existsSync(dir) ? readdirSync(dir).filter((name) => name.startsWith(result.sessionId)) : [];

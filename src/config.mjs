@@ -46,7 +46,7 @@ function applyOverrides(baseConfig, overrides = {}) {
   if (!overrides || typeof overrides !== 'object') return baseConfig;
   const config = { ...baseConfig };
   if (overrides.sonarUrl) config.sonar.url = overrides.sonarUrl;
-  if (overrides.sonarToken) config.sonar.token = overrides.sonarToken;
+  // Credentials are never overridable here: SONAR_TOKEN comes from the environment or a secret only.
   if (overrides.sonarProjectKey) config.sonar.projectKey = overrides.sonarProjectKey;
   if (overrides.githubRepo) config.github.repo = overrides.githubRepo;
   if (overrides.targetRepositoryUrl) config.targetRepository.url = overrides.targetRepositoryUrl;

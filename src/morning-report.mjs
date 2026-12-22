@@ -63,9 +63,23 @@ export function generateMorningReport(sessionDir, config) {
   const execution = readJson(join(sessionDir, 'execution.json'));
   const workflowOutput = checkpoint?.state?.report || execution?.report || {};
   
-  // Load task checkpoints for approval summary
-  const taskCheckpoints = checkpoint?.tasks || [];
+  // Approvals: task checkpoints when a night recorded them, otherwise the session's own records
+  // (execution.json holds the decision per proposal; before execution each proposal is still pending).
+  let taskCheckpoints = checkpoint?.tasks || [];
+  if (taskCheckpoints.length === 0 && Array.isArray(execution?.approvals) && execution.approvals.length > 0) {
+    taskCheckpoints = execution.approvals.map((record) => ({
+      taskId: record.taskId,
+      state: record.newStatus,
+      approvalDecision: { reviewer: record.reviewer, decidedAt: record.reviewedAt }
+    }));
+  } else if (taskCheckpoints.length === 0 && meta.proposalCount > 0 && !execution) {
+    taskCheckpoints = Array.from({ length: meta.proposalCount }, (_, index) => ({
+      taskId: `proposal-${index + 1}`,
+      state: 'APPROVAL_PENDING'
+    }));
+  }
   const approvalSummary = createApprovalSummary(taskCheckpoints);
+  const scan = meta.scan || {};
   
   // Build report
   const report = {
@@ -90,12 +104,12 @@ export function generateMorningReport(sessionDir, config) {
       organization: config?.sonar?.projectKey?.split('_')?.[0] || 'unknown',
       projectKey: config?.sonar?.projectKey || 'unknown',
       issues: {
-        total: workflowOutput.totalOpen || 0,
-        candidates: workflowOutput.candidateCount || 0,
+        total: workflowOutput.totalOpen || scan.totalOpen || 0,
+        candidates: workflowOutput.candidateCount || scan.candidateCount || 0,
         bySeverity: {} // Filled from actual issues
       },
       qualityGate: {
-        status: workflowOutput.gateStatus || 'NONE', // NONE = UNKNOWN
+        status: workflowOutput.gateStatus || scan.gateStatus || 'NONE', // NONE = UNKNOWN
         conditions: [] // From workflow
       }
     },

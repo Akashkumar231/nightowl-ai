@@ -11,6 +11,7 @@ import {
   acceptedFile,
   finalizeAnalysis,
   proposalDir,
+  recordScan,
   sessionDirFor,
   validateProposalDir
 } from "../src/proposals.mjs";
@@ -22,7 +23,10 @@ const CTX = { actor: "reviewer", runId: "42", environment: "nightowl-remediation
 
 function workspace() {
   const root = mkdtempSync(join(tmpdir(), "nightowl-proposals-"));
-  const config = loadConfig({ STATE_DIR: join(root, "state"), RUNS_DIR: join(root, "runs"), HANDOFF_DIR: join(root, "handoffs") }, root);
+  const config = loadConfig(
+    { STATE_DIR: join(root, "state"), RUNS_DIR: join(root, "runs"), HANDOFF_DIR: join(root, "handoffs"), TIRION_COMMAND: "tirion" },
+    root
+  );
   return { root, config, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
@@ -174,6 +178,77 @@ test("execution is blocked without an approval context and without a session id"
     assert.equal(denied.outcome, OUTCOMES.APPROVAL_NOT_GRANTED);
     const missing = await executeSession(config, "", { githubContext: CTX, handOffImpl: noop });
     assert.equal(missing.outcome, OUTCOMES.SESSION_ID_MISSING);
+  } finally {
+    cleanup();
+  }
+});
+
+test("execution fails with CONFIG_MISSING when TIRION_COMMAND is not configured", async () => {
+  const { config, cleanup } = prepared();
+  try {
+    const unconfigured = { ...config, tirion: { command: undefined, args: ["{brief}"] } };
+    let called = false;
+    const noop = async () => {
+      called = true;
+      return [];
+    };
+    const result = await executeSession(unconfigured, SESSION, { githubContext: CTX, handOffImpl: noop, remediateImpl: noop });
+    assert.equal(result.outcome, OUTCOMES.CONFIG_MISSING);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /CONFIG_MISSING: TIRION_COMMAND is not configured/);
+    assert.equal(called, false);
+    const meta = readJson(join(sessionDirFor(config, SESSION), "meta.json"));
+    assert.equal(meta.status, "failed");
+    assert.equal(meta.outcome, OUTCOMES.CONFIG_MISSING);
+  } finally {
+    cleanup();
+  }
+});
+
+test("cli execute exits non-zero with CONFIG_MISSING instead of reporting EXECUTED", async () => {
+  const { config, cleanup } = prepared();
+  try {
+    const unconfigured = { ...config, tirion: { command: undefined, args: ["{brief}"] }, env: { GITHUB_ACTOR: "reviewer", GITHUB_RUN_ID: "7", NIGHTOWL_APPROVAL_ENVIRONMENT: "nightowl-remediation-approval" } };
+    const run = await quiet(() => main(["execute", "--session", SESSION], unconfigured));
+    assert.equal(run.value, 1);
+    assert.match(run.errors.join("\n"), /CONFIG_MISSING/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("morning report counts match the session: scan figures, proposals and approvals", async () => {
+  const { config, cleanup } = workspace();
+  try {
+    const second = { ...ISSUE, key: "AX-2" };
+    recordScan(config, "night-1", { totalOpen: 53, candidateCount: 2, gateStatus: "NONE" });
+    seedAccepted(config, "night-1", [ISSUE, second]);
+    finalizeAnalysis(config, { sessionId: SESSION, state: nightState(["night-1"]) });
+    const dir = sessionDirFor(config, SESSION);
+
+    const analyzed = readJson(join(dir, "morning-report.json"));
+    assert.equal(analyzed.sonarQube.issues.total, 53);
+    assert.equal(analyzed.sonarQube.issues.candidates, 2);
+    assert.equal(analyzed.session.proposalCount, 2);
+    assert.equal(analyzed.approvals.total, 2);
+    assert.equal(analyzed.approvals.pending, 2);
+    assert.equal(analyzed.approvals.approved, 0);
+
+    // The execute job starts with no analysis state: only the downloaded proposal files carry the figures.
+    rmSync(dir, { recursive: true, force: true });
+    const handOffImpl = async (picks) => picks.map((pick) => ({ key: pick.issue.key, status: "handed_off" }));
+    const result = await executeSession(config, SESSION, { githubContext: CTX, handOffImpl });
+    assert.equal(result.outcome, OUTCOMES.EXECUTED);
+
+    const executed = readJson(join(dir, "morning-report.json"));
+    assert.equal(executed.sonarQube.issues.total, 53);
+    assert.equal(executed.sonarQube.issues.candidates, 2);
+    assert.equal(executed.session.proposalCount, 2);
+    assert.equal(executed.approvals.total, 2);
+    assert.equal(executed.approvals.approved, 2);
+    assert.equal(executed.approvals.pending, 0);
+    assert.equal(executed.approvals.details.approved[0].reviewer, "reviewer");
+    assert.deepEqual(executed.remediation.handedOff.sort(), ["AX-1", "AX-2"]);
   } finally {
     cleanup();
   }

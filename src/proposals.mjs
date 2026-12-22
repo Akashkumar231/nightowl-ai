@@ -24,13 +24,37 @@ export const OUTCOMES = Object.freeze({
   APPROVAL_NOT_GRANTED: "APPROVAL_NOT_GRANTED",
   EXECUTED: "EXECUTED",
   EXECUTION_FAILED: "EXECUTION_FAILED",
-  ALREADY_COMPLETED: "ALREADY_COMPLETED"
+  ALREADY_COMPLETED: "ALREADY_COMPLETED",
+  CONFIG_MISSING: "CONFIG_MISSING"
 });
 
 export const proposalDir = (config) => join(config.stateDir, "proposals");
 export const sessionDirFor = (config, sessionId) => join(config.stateDir, "epochs", safeName(sessionId));
 export const acceptedFile = (config, epoch) => join(config.stateDir, "epochs", safeName(epoch), "accepted.json");
+export const scanFile = (config, epoch) => join(config.stateDir, "epochs", safeName(epoch), "scan.json");
 export const fingerprintOf = (text) => createHash("sha256").update(text).digest("hex");
+
+/** Merges `patch` into the night's scan.json (issue counts and gate status read from SonarQube). */
+export function recordScan(config, epoch, patch) {
+  if (!config?.stateDir || !epoch) return;
+  const file = scanFile(config, epoch);
+  let existing;
+  try {
+    existing = readJson(file);
+  } catch {
+    existing = undefined;
+  }
+  writeJsonAtomic(file, { ...(existing ?? {}), epoch, ...patch });
+}
+
+/** The scan figures of a night, or undefined when none were recorded. */
+export function readScan(config, epoch) {
+  try {
+    return readJson(scanFile(config, epoch));
+  } catch {
+    return undefined;
+  }
+}
 
 /** Writes one proposal file per accepted pick of the given nights. Returns the file paths. */
 export function writeProposals(config, sessionId, epochs, now = () => new Date()) {
@@ -43,6 +67,7 @@ export function writeProposals(config, sessionId, epochs, now = () => new Date()
     } catch {
       continue;
     }
+    const scan = readScan(config, epoch);
     for (const { issue, reason } of data?.accepted ?? []) {
       if (!issue?.key) continue;
       const taskId = safeName(issue.key);
@@ -55,6 +80,8 @@ export function writeProposals(config, sessionId, epochs, now = () => new Date()
         issue,
         reason,
         gateStatus: data.gateStatus ?? "NONE",
+        // Carried inside the artifact so the execute job, which never sees analysis state, can report them.
+        scan: scan ? { totalOpen: scan.totalOpen ?? 0, candidateCount: scan.candidateCount ?? 0 } : undefined,
         brief,
         createdAt: now().toISOString(),
         proposedDiff: { kind: "brief", diffFingerprint: fingerprintOf(brief) }
@@ -135,7 +162,11 @@ export function finalizeAnalysis(config, { sessionId, state, now = () => new Dat
     outcome = files.length > 0 ? OUTCOMES.PROPOSALS_READY : OUTCOMES.NO_PROPOSALS;
   }
   const failed = outcome === OUTCOMES.ANALYSIS_FAILED;
+  const lastScan = succeeded.length > 0 ? readScan(config, succeeded[succeeded.length - 1]) : undefined;
   const { reportError } = recordSessionState(config, sessionId, {
+    scan: lastScan
+      ? { totalOpen: lastScan.totalOpen ?? 0, candidateCount: lastScan.candidateCount ?? 0, gateStatus: lastScan.gateStatus ?? "NONE" }
+      : undefined,
     status: failed ? "failed" : "analyzed",
     outcome,
     proposalCount: files.length,

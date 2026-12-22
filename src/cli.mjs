@@ -36,7 +36,6 @@ function parseCliOverrides(argv) {
     if (!value || value.startsWith('--')) continue;
     const keyMap = {
       'sonarUrl': 'sonarUrl',
-      'sonarToken': 'sonarToken',
       'sonarProjectKey': 'sonarProjectKey',
       'githubRepo': 'githubRepo',
       'targetRepositoryUrl': 'targetRepositoryUrl',

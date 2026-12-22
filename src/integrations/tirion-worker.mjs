@@ -24,6 +24,15 @@ export async function remediateIssue(issue, context, config) {
     throw new Error("GitHub repository configuration required");
   }
 
+  // A missing command used to skip the agent silently and end as "no_changes", which read as success.
+  if (!config.tirion?.command) {
+    return {
+      key: issue.key,
+      status: "failed",
+      error: "CONFIG_MISSING: TIRION_COMMAND is not configured"
+    };
+  }
+
   const repoInfo = parseGitHubRepo(config.github.repo);
   const briefContent = briefFor(issue, context);
 
