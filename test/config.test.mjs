@@ -2,73 +2,30 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadConfig } from "../src/config.mjs";
 
-test("loadConfig strips trailing slashes from SONAR_URL", () => {
-  const env = {
-    SONAR_URL: "https://sonarcloud.io/",
-    SONAR_PROJECT_KEY: "test_project"
-  };
-  const config = loadConfig(env, ".");
-  assert.equal(config.sonar.url, "https://sonarcloud.io");
-});
+// Helper function to test SONAR_URL handling
+function testSonarUrl(description, input, expected) {
+  test(description, () => {
+    const env = {
+      ...(input !== undefined ? { SONAR_URL: input } : {}),
+      SONAR_PROJECT_KEY: "test_project"
+    };
+    const config = loadConfig(env, ".");
+    assert.equal(config.sonar.url, expected);
+  });
+}
 
-test("loadConfig strips multiple trailing slashes from SONAR_URL", () => {
-  const env = {
-    SONAR_URL: "https://sonarcloud.io////",
-    SONAR_PROJECT_KEY: "test_project"
-  };
-  const config = loadConfig(env, ".");
-  assert.equal(config.sonar.url, "https://sonarcloud.io");
-});
+// Test cases for SONAR_URL handling using the helper
+const sonarUrlTestCases = [
+  ["loadConfig strips trailing slashes from SONAR_URL", "https://sonarcloud.io/", "https://sonarcloud.io"],
+  ["loadConfig strips multiple trailing slashes from SONAR_URL", "https://sonarcloud.io////", "https://sonarcloud.io"],
+  ["loadConfig preserves URL without trailing slashes", "https://sonarcloud.io", "https://sonarcloud.io"],
+  ["loadConfig returns undefined when SONAR_URL is undefined", undefined, undefined],
+  ["loadConfig returns undefined when SONAR_URL is empty string", "", undefined],
+  ["loadConfig returns undefined when SONAR_URL is whitespace only", "   ", undefined],
+  ["loadConfig handles single trailing slash", "https://sonar.example.com/", "https://sonar.example.com"],
+  ["loadConfig handles URL with path and trailing slash", "https://sonar.example.com/api/", "https://sonar.example.com/api"]
+];
 
-test("loadConfig preserves URL without trailing slashes", () => {
-  const env = {
-    SONAR_URL: "https://sonarcloud.io",
-    SONAR_PROJECT_KEY: "test_project"
-  };
-  const config = loadConfig(env, ".");
-  assert.equal(config.sonar.url, "https://sonarcloud.io");
-});
-
-test("loadConfig returns undefined when SONAR_URL is undefined", () => {
-  const env = {
-    SONAR_PROJECT_KEY: "test_project"
-  };
-  const config = loadConfig(env, ".");
-  assert.equal(config.sonar.url, undefined);
-});
-
-test("loadConfig returns undefined when SONAR_URL is empty string", () => {
-  const env = {
-    SONAR_URL: "",
-    SONAR_PROJECT_KEY: "test_project"
-  };
-  const config = loadConfig(env, ".");
-  assert.equal(config.sonar.url, undefined);
-});
-
-test("loadConfig returns undefined when SONAR_URL is whitespace only", () => {
-  const env = {
-    SONAR_URL: "   ",
-    SONAR_PROJECT_KEY: "test_project"
-  };
-  const config = loadConfig(env, ".");
-  assert.equal(config.sonar.url, undefined);
-});
-
-test("loadConfig handles single trailing slash", () => {
-  const env = {
-    SONAR_URL: "https://sonar.example.com/",
-    SONAR_PROJECT_KEY: "test_project"
-  };
-  const config = loadConfig(env, ".");
-  assert.equal(config.sonar.url, "https://sonar.example.com");
-});
-
-test("loadConfig handles URL with path and trailing slash", () => {
-  const env = {
-    SONAR_URL: "https://sonar.example.com/api/",
-    SONAR_PROJECT_KEY: "test_project"
-  };
-  const config = loadConfig(env, ".");
-  assert.equal(config.sonar.url, "https://sonar.example.com/api");
+sonarUrlTestCases.forEach(([description, input, expected]) => {
+  testSonarUrl(description, input, expected);
 });

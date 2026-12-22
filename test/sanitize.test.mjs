@@ -2,85 +2,37 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { sanitizeForLog, getSanitizedPath, createSanitizedEnv } from '../src/sanitize.mjs';
 
-test('sanitizeForLog: normal string unchanged', () => {
-  const input = 'This is a normal message';
-  assert.equal(sanitizeForLog(input), 'This is a normal message');
+// Shared test helper for sanitizeForLog
+function testSanitizeForLog(description, input, expectedOutput, extraAssertion = null) {
+  test(description, () => {
+    const result = sanitizeForLog(input);
+    assert.equal(result, expectedOutput);
+    if (extraAssertion) extraAssertion(result);
+  });
+}
+
+// Parameterized tests for sanitizeForLog
+const sanitizeTestCases = [
+  ['sanitizeForLog: normal string unchanged', 'This is a normal message', 'This is a normal message', null],
+  ['sanitizeForLog: removes newline character', 'First line\nSecond line', 'First line[0x0A]Second line', (r) => assert(!r.includes('\n'))],
+  ['sanitizeForLog: removes carriage return character', 'Line\rReturn', 'Line[0x0D]Return', (r) => assert(!r.includes('\r'))],
+  ['sanitizeForLog: removes null bytes', 'Before\x00After', 'Before[0x00]After', (r) => assert(!r.includes('\x00'))],
+  ['sanitizeForLog: removes all control characters', 'Text\x01\x02\x03', 'Text[0x01][0x02][0x03]', null],
+  ['sanitizeForLog: removes DEL character (0x7F)', 'Text\x7FMore', 'Text[0x7F]More', null],
+  ['sanitizeForLog: handles log injection attempt with newlines', 'Normal\n[ERROR] FAKE ERROR\nNormal', 'Normal[0x0A][ERROR] FAKE ERROR[0x0A]Normal', (r) => assert(!r.includes('\n'))],
+  ['sanitizeForLog: handles mixed control characters', 'Log\r\nEntry\t\x00End', 'Log[0x0D][0x0A]Entry[0x09][0x00]End', null],
+  ['sanitizeForLog: handles null input', null, 'null', null],
+  ['sanitizeForLog: handles undefined input', undefined, 'undefined', null],
+  ['sanitizeForLog: empty string unchanged', '', '', null],
+  ['sanitizeForLog: special characters preserved', 'File: /path/to/file.txt (100%) [PASS] #1 @user $cost &data', 'File: /path/to/file.txt (100%) [PASS] #1 @user $cost &data', null],
+  ['sanitizeForLog: hex encoding is uppercase', 'Test\nString', 'Test[0x0A]String', (r) => assert.match(r, /\[0x0A\]/) && !r.includes('[0x0a]')],
+];
+
+sanitizeTestCases.forEach(([desc, input, expected, assertion]) => {
+  testSanitizeForLog(desc, input, expected, assertion);
 });
 
-test('sanitizeForLog: removes newline character', () => {
-  const input = 'First line\nSecond line';
-  const result = sanitizeForLog(input);
-  assert.equal(result, 'First line[0x0A]Second line');
-  assert(!result.includes('\n'));
-});
-
-test('sanitizeForLog: removes carriage return character', () => {
-  const input = 'Line\rReturn';
-  const result = sanitizeForLog(input);
-  assert.equal(result, 'Line[0x0D]Return');
-  assert(!result.includes('\r'));
-});
-
-test('sanitizeForLog: removes null bytes', () => {
-  const input = 'Before\x00After';
-  const result = sanitizeForLog(input);
-  assert.equal(result, 'Before[0x00]After');
-  assert(!result.includes('\x00'));
-});
-
-test('sanitizeForLog: removes all control characters', () => {
-  const input = 'Text\x01\x02\x03';
-  const result = sanitizeForLog(input);
-  assert.equal(result, 'Text[0x01][0x02][0x03]');
-});
-
-test('sanitizeForLog: removes DEL character (0x7F)', () => {
-  const input = 'Text\x7FMore';
-  const result = sanitizeForLog(input);
-  assert.equal(result, 'Text[0x7F]More');
-});
-
-test('sanitizeForLog: handles log injection attempt with newlines', () => {
-  const malicious = 'Normal\n[ERROR] FAKE ERROR\nNormal';
-  const sanitized = sanitizeForLog(malicious);
-  assert.equal(sanitized, 'Normal[0x0A][ERROR] FAKE ERROR[0x0A]Normal');
-  assert(!sanitized.includes('\n'));
-});
-
-test('sanitizeForLog: handles mixed control characters', () => {
-  const input = 'Log\r\nEntry\t\x00End';
-  const result = sanitizeForLog(input);
-  assert.equal(result, 'Log[0x0D][0x0A]Entry[0x09][0x00]End');
-});
-
-test('sanitizeForLog: handles null input', () => {
-  const result = sanitizeForLog(null);
-  assert.equal(result, 'null');
-});
-
-test('sanitizeForLog: handles undefined input', () => {
-  const result = sanitizeForLog(undefined);
-  assert.equal(result, 'undefined');
-});
-
-test('sanitizeForLog: empty string unchanged', () => {
-  const result = sanitizeForLog('');
-  assert.equal(result, '');
-});
-
-test('sanitizeForLog: special characters preserved', () => {
-  const input = 'File: /path/to/file.txt (100%) [PASS] #1 @user $cost &data';
-  const result = sanitizeForLog(input);
-  assert.equal(result, input);
-});
-
-test('sanitizeForLog: hex encoding is uppercase', () => {
-  const input = 'Test\nString';
-  const result = sanitizeForLog(input);
-  assert.match(result, /\[0x0A\]/);
-  assert(!result.includes('[0x0a]'));
-});
-
+// Tests for getSanitizedPath
 test('getSanitizedPath: Windows path is properly formatted', () => {
   const path = getSanitizedPath('win32');
   assert(path.includes('Windows') && path.includes('System32'), 'Should contain Windows System32');
@@ -115,6 +67,7 @@ test('getSanitizedPath: Unix path is colon-delimited', () => {
   });
 });
 
+// Tests for createSanitizedEnv
 test('createSanitizedEnv: returns object with sanitized PATH', () => {
   const baseEnv = { USER: 'testuser', HOME: '/home/testuser', PATH: '/bad/path' };
   const sanitized = createSanitizedEnv(baseEnv, 'posix');
