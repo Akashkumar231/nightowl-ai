@@ -11,7 +11,7 @@
  * 7. Returns structured results to the orchestrator
  */
 
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
 import { join, relative } from "node:path";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -70,7 +70,25 @@ export function loadTaskCheckpoint(checkpointDir, taskId) {
  */
 export function saveTaskCheckpoint(checkpointDir, taskId, checkpoint) {
   const path = join(checkpointDir, `${taskId}.json`);
-  writeFileSync(path, JSON.stringify(checkpoint, null, 2));
+  const tmpPath = `${path}.tmp`;
+  
+  // Atomic write: write to temp file first, then rename to target path.
+  // This prevents partial writes and data corruption on failure.
+  writeFileSync(tmpPath, JSON.stringify(checkpoint, null, 2));
+  
+  try {
+    renameSync(tmpPath, path);
+  } catch (error) {
+    // Clean up temp file if rename fails
+    if (existsSync(tmpPath)) {
+      try {
+        writeFileSync(tmpPath.replace(/\.tmp$/, '.bak'), JSON.stringify(checkpoint, null, 2));
+      } catch {
+        // Ignore backup error; original error will be thrown
+      }
+    }
+    throw error;
+  }
 }
 
 /**
