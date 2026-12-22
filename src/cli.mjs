@@ -23,8 +23,41 @@ function optionValue(argv, name) {
 
 const print = (value) => console.log(JSON.stringify(value, null, 2));
 
-export async function main(argv, config = loadConfig(), now = () => new Date()) {
-  const [command] = argv;
+function parseCliOverrides(argv) {
+  const overrides = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith('--')) continue;
+    const key = arg.slice(2);
+    const value = argv[i + 1];
+    if (!value || value.startsWith('--')) continue;
+    const keyMap = {
+      'sonarUrl': 'sonarUrl',
+      'sonarToken': 'sonarToken',
+      'sonarProjectKey': 'sonarProjectKey',
+      'githubRepo': 'githubRepo',
+      'targetRepositoryUrl': 'targetRepositoryUrl',
+      'maxHandoffs': 'maxHandoffs'
+    };
+    if (keyMap[key]) {
+      overrides[keyMap[key]] = value;
+      i++;
+    }
+  }
+  return overrides;
+}
+
+export async function main(argv, config = null, now = () => new Date()) {
+  const overrides = parseCliOverrides(argv);
+  if (!config) {
+    config = loadConfig(undefined, undefined, overrides);
+  }
+  const commandArgv = argv.filter((arg, i) => {
+    if (arg.startsWith('--')) return false;
+    if (i > 0 && argv[i - 1].startsWith('--')) return false;
+    return true;
+  });
+  const [command] = commandArgv;
   switch (command) {
     case "init": {
       const { created, schedule } = initSchedule(config.stateDir, config.scheduleHourUtc, now());
@@ -51,19 +84,19 @@ export async function main(argv, config = loadConfig(), now = () => new Date()) 
       return result.status === "succeeded" || result.status === "already_finished" ? 0 : 1;
     }
     case "run": {
-      const epoch = optionValue(argv, "--epoch") ?? `manual-${epochIdFor(now())}`;
+      const epoch = optionValue(commandArgv, "--epoch") ?? `manual-${epochIdFor(now())}`;
       const result = await runNight(config, epoch, { now });
       print({ epoch, ...result });
       return result.status === "succeeded" || result.status === "already_finished" ? 0 : 1;
     }
     case "auto": {
-      const resumeSessionId = optionValue(argv, "--resume");
+      const resumeSessionId = optionValue(commandArgv, "--resume");
       const result = await runAutonomous(config, { resumeSessionId, now });
       print(result);
       return result.success ? 0 : 1;
     }
     case "report": {
-      const sessionId = optionValue(argv, "--session");
+      const sessionId = optionValue(commandArgv, "--session");
       if (!sessionId) {
         console.error("Error: --session <sessionId> is required");
         return 1;

@@ -33,10 +33,25 @@ function stripTrailingSlashes(url) {
   return result;
 }
 
+function applyOverrides(baseConfig, overrides = {}) {
+  if (!overrides || typeof overrides !== 'object') return baseConfig;
+  const config = { ...baseConfig };
+  if (overrides.sonarUrl) config.sonar.url = overrides.sonarUrl;
+  if (overrides.sonarToken) config.sonar.token = overrides.sonarToken;
+  if (overrides.sonarProjectKey) config.sonar.projectKey = overrides.sonarProjectKey;
+  if (overrides.githubRepo) config.github.repo = overrides.githubRepo;
+  if (overrides.targetRepositoryUrl) config.targetRepository.url = overrides.targetRepositoryUrl;
+  if (overrides.maxHandoffs) {
+    const val = parseInt(overrides.maxHandoffs, 10);
+    if (Number.isInteger(val) && val > 0) config.limits.maxHandoffs = val;
+  }
+  return config;
+}
+
 /** Reads every setting from the environment once; nothing else in the project touches process.env. */
-export function loadConfig(env = process.env, cwd = process.cwd()) {
+export function loadConfig(env = process.env, cwd = process.cwd(), overrides = {}) {
   const emptyToUndefined = (value) => (value && value.trim() !== "" ? value.trim() : undefined);
-  return {
+  const config = {
     stateDir: resolve(cwd, emptyToUndefined(env.STATE_DIR) ?? "state"),
     runsDir: resolve(cwd, emptyToUndefined(env.RUNS_DIR) ?? "runs"),
     handoffDir: resolve(cwd, emptyToUndefined(env.HANDOFF_DIR) ?? "handoffs"),
@@ -70,4 +85,5 @@ export function loadConfig(env = process.env, cwd = process.cwd()) {
     },
     env
   };
+  return applyOverrides(config, overrides);
 }
