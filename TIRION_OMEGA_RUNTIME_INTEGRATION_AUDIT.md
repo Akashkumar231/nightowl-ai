@@ -5,6 +5,8 @@
 **Method:** read the source, the workflow YAML and the tests. Nothing in application code, workflows or configuration was changed.
 **Not verified:** nothing here was observed running on GitHub. The 14 `git-worktree.test.mjs` tests fail in the sandbox used for the audit (MSYS2 `git clone` crash) and fail the same way on an unmodified `HEAD`, so the real worktree path has no passing test evidence from this audit.
 
+> **Update (branch `feature/runtime-integration`).** The findings below describe the code as audited, before the integration work. Most items marked NOT CONNECTED, PLACEHOLDER or NOT IMPLEMENTED were addressed afterwards; `NIGHTOWL_RUNTIME_INTEGRATION_IMPLEMENTATION_REPORT.md` gives the current status of each integration, the tests that prove it and the remaining blockers.
+
 Status labels used below:
 
 - **IMPLEMENTED AND CONNECTED**: reachable from a CLI command or workflow step.

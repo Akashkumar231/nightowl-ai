@@ -7,10 +7,22 @@ import { fileURLToPath } from "node:url";
 import { runAutonomous } from "../src/autonomous.mjs";
 import { loadConfig } from "../src/config.mjs";
 import { readJson } from "../src/files.mjs";
-import { OUTCOMES, proposalDir, sessionDirFor, validateProposalDir } from "../src/proposals.mjs";
+import { OUTCOMES, proposalDir, sessionDirFor, validateProposalDir, writeCandidate } from "../src/proposals.mjs";
 import { executeSession } from "../src/remediation-session.mjs";
 
 const FIXTURE = resolve(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "sonar-sample.json");
+
+/** Stands in for Tirion + the isolated worktree: saves the candidate a real proposal step would save. */
+const propose = (config) => async (_config, { issue, reason, epoch }) => {
+  writeCandidate(config, epoch, {
+    issue,
+    reason,
+    files: [{ file: "src/a.js", originalContent: "old\n", newContent: "new\n", isNew: false }],
+    targetRepo: "me/petclinic",
+    baseline: null
+  });
+  return { key: issue.key, status: "proposed", files: 1 };
+};
 
 test("run-on-start analysis ends with one clear outcome and feeds the execution stage", async () => {
   const root = mkdtempSync(join(tmpdir(), "nightowl-flow-"));
@@ -22,13 +34,15 @@ test("run-on-start analysis ends with one clear outcome and feeds the execution 
         HANDOFF_DIR: join(root, "handoffs"),
         SONAR_FIXTURE: FIXTURE,
         NIGHT_SHIFT_RUN_ON_START: "true",
-        TIRION_COMMAND: "tirion"
+        TIRION_COMMAND: "tirion",
+        TARGET_REPO: "me/petclinic",
+        GITHUB_REPOSITORY: "me/nightowl-ai"
       },
       root
     );
     assert.equal(config.nightShiftRunOnStart, true);
 
-    const result = await runAutonomous(config);
+    const result = await runAutonomous(config, { propose: propose(config) });
     assert.equal(result.success, true);
     assert.equal(result.reason, "run_on_start_completed");
     assert.equal(result.succeeded, 1, "a fresh session must run a night instead of idling");
@@ -50,7 +64,11 @@ test("run-on-start analysis ends with one clear outcome and feeds the execution 
       assert.equal(validateProposalDir(dir, result.sessionId).ok, true);
       const executed = await executeSession(config, result.sessionId, {
         githubContext: { actor: "reviewer", runId: "1", environment: "nightowl-remediation-approval" },
-        handOffImpl: async (picks) => picks.map((pick) => ({ key: pick.issue.key, status: "handed_off" }))
+        verifyApproval: async () => ({
+          ok: true,
+          base: { verified: true, source: "github-actions-approvals-api", decision: "approved", reviewer: "reviewer", runId: "1", environment: "nightowl-remediation-approval" }
+        }),
+        deliver: async (_config, { proposal }) => ({ key: proposal.issue.key, status: "success", pr: { url: "https://github.com/me/petclinic/pull/1", number: 1, state: "DRAFT" } })
       });
       assert.equal(executed.outcome, OUTCOMES.EXECUTED);
     } else {

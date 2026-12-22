@@ -230,6 +230,10 @@ jobs:
     timeout-minutes: 360  # 6-hour execution window
     needs: [analyze-and-propose, request-approval]
     if: needs.request-approval.result == 'success'
+    # actions: read lets the execute step read this run's Environment review back from GitHub.
+    permissions:
+      actions: read
+      contents: read
     env:
       SESSION_ID: ${{ needs.request-approval.outputs.sessionId }}
 
@@ -344,11 +348,22 @@ jobs:
             echo "::notice title=PAT_NOT_NEEDED::GITHUB_REPO is not set, so no pull requests are opened."
           fi
 
+      # An independent SonarCloud rescan is part of verification. Without a scanner a fix stays UNVERIFIED
+      # and no pull request is opened; say so before execution rather than after.
+      - name: Check SonarCloud scanner
+        shell: bash
+        run: |
+          if ! command -v sonar-scanner >/dev/null 2>&1; then
+            echo "::warning title=SCANNER_UNAVAILABLE::sonar-scanner is not on this runner. Fixes cannot be verified by a SonarCloud rescan, so they will be reported as unverified and no pull request will be opened. Install the scanner in a step above this one."
+          fi
+
       - name: Execute approved remediations
         id: execute
         shell: bash
         env:
           NIGHTOWL_APPROVAL_ENVIRONMENT: nightowl-remediation-approval
+          # Used only to read the approval back from the GitHub API; never to write to the target repository.
+          APPROVALS_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TIRION_COMMAND: ${{ vars.TIRION_COMMAND || secrets.TIRION_COMMAND }}
           TIRION_ARGS: ${{ vars.TIRION_ARGS || secrets.TIRION_ARGS }}
           GH_TOKEN: ${{ secrets.SPRINGPETCLINIC_PAT || secrets.GH_TOKEN }}

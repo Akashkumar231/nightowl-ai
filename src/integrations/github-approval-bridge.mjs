@@ -31,6 +31,74 @@ export function validateGitHubContext(githubContext) {
   return required.every(field => githubContext[field]);
 }
 
+export const APPROVAL_SOURCE = 'github-actions-approvals-api';
+
+/** Approval records of a workflow run, from the GitHub API (needs a token with actions: read). */
+export async function fetchRunApprovals({ repository, runId, token, fetchImpl = fetch, apiUrl = 'https://api.github.com' }) {
+  const response = await fetchImpl(`${apiUrl}/repos/${repository}/actions/runs/${runId}/approvals`, {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'X-GitHub-Api-Version': '2022-11-28'
+    }
+  });
+  if (!response.ok) throw new Error(`GitHub approvals API answered HTTP ${response.status}`);
+  const body = await response.json();
+  return Array.isArray(body) ? body : [];
+}
+
+/**
+ * Reads the real Environment review of this run from GitHub and decides whether an approved decision
+ * exists for the environment. Returns { ok: true, base } with approval evidence, or { ok: false, code,
+ * message }. Only an explicit "rejected" record is a rejection: a missing token, an unreachable API or
+ * an absent review is APPROVAL_UNVERIFIED or APPROVAL_NOT_GRANTED, never REJECTED.
+ */
+export async function verifyGitHubApproval({ githubContext, repository, token, authorizedReviewers = [], fetchImpl = fetch, apiUrl }) {
+  if (!validateGitHubContext(githubContext)) {
+    return { ok: false, code: 'APPROVAL_NOT_GRANTED', message: 'The GitHub approval context (actor, run id, environment) is incomplete.' };
+  }
+  if (!repository || !token) {
+    return { ok: false, code: 'APPROVAL_UNVERIFIED', message: 'Cannot verify the approval: GITHUB_REPOSITORY or a GitHub token is missing.' };
+  }
+  let records;
+  try {
+    records = await fetchRunApprovals({ repository, runId: githubContext.runId, token, fetchImpl, apiUrl });
+  } catch (error) {
+    return { ok: false, code: 'APPROVAL_UNVERIFIED', message: `Cannot verify the approval: ${error.message}` };
+  }
+  const forEnvironment = records.filter((record) => (record.environments ?? []).some((env) => env.name === githubContext.environment));
+  const rejected = forEnvironment.find((record) => record.state === 'rejected');
+  if (rejected) {
+    return { ok: false, code: 'APPROVAL_REJECTED', message: `Rejected by ${rejected.user?.login ?? 'a reviewer'}.` };
+  }
+  const approved = forEnvironment.filter((record) => record.state === 'approved' && record.user?.login);
+  if (approved.length === 0) {
+    return { ok: false, code: 'APPROVAL_NOT_GRANTED', message: `No approved review of environment ${githubContext.environment} exists for run ${githubContext.runId}.` };
+  }
+  const allowed = authorizedReviewers.length === 0 ? approved : approved.filter((record) => isReviewerAuthorized(record.user.login, authorizedReviewers));
+  if (allowed.length === 0) {
+    return { ok: false, code: 'REVIEWER_NOT_AUTHORIZED', message: `The approving reviewer is not in the authorized reviewer list.` };
+  }
+  const record = allowed[0];
+  return {
+    ok: true,
+    base: {
+      verified: true,
+      source: APPROVAL_SOURCE,
+      decision: 'approved',
+      reviewer: record.user.login,
+      runId: String(githubContext.runId),
+      environment: githubContext.environment,
+      comment: record.comment ?? null
+    }
+  };
+}
+
+/** Binds verified approval evidence to one proposal's fingerprint. */
+export function bindApprovalEvidence(base, fingerprint) {
+  return { ...base, fingerprint };
+}
+
 /**
  * Load proposal checkpoint for verification before approval
  * @param {string} checkpointDir - Directory containing task checkpoints

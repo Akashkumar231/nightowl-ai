@@ -3,5 +3,6 @@ node_modules/
 state/
 runs/
 handoffs/
+repos/
 coverage/
 .scannerwork/

@@ -121,10 +121,11 @@ export function generateMorningReport(sessionDir, config) {
       failed: workflowOutput.failed || [],
       rejectedBySafety: workflowOutput.rejectedPicks || []
     },
+    // Only a proposal that passed tests, security checks and the SonarCloud rescan is listed as passed.
     verification: {
-      passed: [],
-      failed: [],
-      unverified: []
+      passed: workflowOutput.fixed || [],
+      failed: workflowOutput.failed || [],
+      unverified: workflowOutput.unverified || []
     },
     testing: {
       unitTests: null,
@@ -140,7 +141,7 @@ export function generateMorningReport(sessionDir, config) {
       details: approvalSummary
     },
     github: {
-      pullRequests: [],
+      pullRequests: (execution?.results || []).filter((result) => result.pr).map((result) => ({ key: result.key, ...result.pr })),
       issues: []
     },
     recovery: {

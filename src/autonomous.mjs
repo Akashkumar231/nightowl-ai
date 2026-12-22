@@ -95,7 +95,7 @@ function saveSessionState(stateDir, sessionId, state) {
  * 
  * Returns { sessionId, startedAt, endedAt, ticks, succeeded, failed, reason }.
  */
-export async function runAutonomous(config, { resumeSessionId = null, now = () => new Date() } = {}) {
+export async function runAutonomous(config, { resumeSessionId = null, now = () => new Date(), propose } = {}) {
   const durationMs = config.nightShiftDurationMinutes * 60 * 1000;
   const intervalMs = config.scanIntervalMinutes * 60 * 1000;
   
@@ -182,7 +182,7 @@ export async function runAutonomous(config, { resumeSessionId = null, now = () =
         
         try {
           // Run the night
-          const result = await runNight(config, due.epoch, { now });
+          const result = await runNight(config, due.epoch, { now, propose });
           
           state.currentEpoch = due.epoch;
           state.currentStatus = result.status;

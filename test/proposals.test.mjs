@@ -13,6 +13,8 @@ import {
   proposalDir,
   recordScan,
   sessionDirFor,
+  writeCandidate,
+  proposalFingerprint,
   validateProposalDir
 } from "../src/proposals.mjs";
 import { executeSession } from "../src/remediation-session.mjs";
@@ -20,11 +22,20 @@ import { executeSession } from "../src/remediation-session.mjs";
 const SESSION = "auto-20261222T141238Z-9088eb5f";
 const ISSUE = { key: "AX-1", rule: "js:S1", severity: "MINOR", type: "CODE_SMELL", effort: "5min", component: "a.js", message: "m" };
 const CTX = { actor: "reviewer", runId: "42", environment: "nightowl-remediation-approval" };
+const FILES = [{ file: "src/a.js", originalContent: "old\n", newContent: "new\n", isNew: false }];
+
+/** What verifyGitHubApproval returns once GitHub confirmed an approved Environment review. */
+const approved = async () => ({
+  ok: true,
+  base: { verified: true, source: "github-actions-approvals-api", decision: "approved", reviewer: "reviewer", runId: "42", environment: "nightowl-remediation-approval" }
+});
+const refused = (code) => async () => ({ ok: false, code, message: `${code} for the test` });
+const delivered = async (_config, { proposal }) => ({ key: proposal.issue.key, status: "success", pr: { url: "https://github.com/me/petclinic/pull/1", number: 1, state: "DRAFT" } });
 
 function workspace() {
   const root = mkdtempSync(join(tmpdir(), "nightowl-proposals-"));
   const config = loadConfig(
-    { STATE_DIR: join(root, "state"), RUNS_DIR: join(root, "runs"), HANDOFF_DIR: join(root, "handoffs"), TIRION_COMMAND: "tirion" },
+    { STATE_DIR: join(root, "state"), RUNS_DIR: join(root, "runs"), HANDOFF_DIR: join(root, "handoffs"), TIRION_COMMAND: "tirion", TARGET_REPO: "me/petclinic", GITHUB_REPOSITORY: "me/nightowl-ai" },
     root
   );
   return { root, config, cleanup: () => rmSync(root, { recursive: true, force: true }) };
@@ -38,12 +49,15 @@ function nightState(epochs = [], failed = []) {
   };
 }
 
-function seedAccepted(config, epoch, issues = [ISSUE]) {
+function seedAccepted(config, epoch, issues = [ISSUE], candidates = true) {
   writeJsonAtomic(acceptedFile(config, epoch), {
     epoch,
     gateStatus: "OK",
     accepted: issues.map((issue) => ({ issue, reason: "safe" }))
   });
+  if (candidates) {
+    for (const issue of issues) writeCandidate(config, epoch, { issue, reason: "safe", files: FILES, targetRepo: "me/petclinic", baseline: null });
+  }
 }
 
 async function quiet(fn) {
@@ -113,8 +127,12 @@ test("validateProposalDir gives a specific diagnostic for each failure", () => {
     assert.equal(validateProposalDir(dir, SESSION).code, "PROPOSAL_DIR_EMPTY");
     writeFileSync(join(dir, `${SESSION}-AX-1.json`), "{not json");
     assert.equal(validateProposalDir(dir, SESSION).code, "PROPOSAL_INVALID");
-    writeJsonAtomic(join(dir, `${SESSION}-AX-1.json`), { sessionId: SESSION, issue: ISSUE, brief: "x", proposedDiff: { diffFingerprint: "bad" } });
+    writeJsonAtomic(join(dir, `${SESSION}-AX-1.json`), { sessionId: SESSION, issue: ISSUE, brief: "x", files: [], proposedDiff: { diffFingerprint: "bad" } });
+    assert.match(validateProposalDir(dir, SESSION).message, /EMPTY_PROPOSAL/);
+    writeJsonAtomic(join(dir, `${SESSION}-AX-1.json`), { sessionId: SESSION, issue: ISSUE, brief: "x", files: FILES, proposedDiff: { diffFingerprint: "bad" } });
     assert.match(validateProposalDir(dir, SESSION).message, /fingerprint mismatch/);
+    writeJsonAtomic(join(dir, `${SESSION}-AX-1.json`), { sessionId: SESSION, issue: ISSUE, brief: "x", files: FILES, proposedDiff: { diffFingerprint: proposalFingerprint({ brief: "x", files: FILES }) } });
+    assert.equal(validateProposalDir(dir, SESSION).ok, true);
   } finally {
     cleanup();
   }
@@ -131,18 +149,20 @@ test("approved execution runs the proposals of the session once and records EXEC
   const { config, cleanup } = prepared();
   try {
     const calls = [];
-    const handOffImpl = async (picks) => {
-      calls.push(picks.map((pick) => pick.issue.key));
-      return picks.map((pick) => ({ key: pick.issue.key, status: "handed_off" }));
+    const deliver = async (_config, { proposal, evidence }) => {
+      calls.push([proposal.issue.key, evidence.fingerprint]);
+      return delivered(_config, { proposal });
     };
-    const result = await executeSession(config, SESSION, { githubContext: CTX, handOffImpl });
+    const result = await executeSession(config, SESSION, { githubContext: CTX, verifyApproval: approved, deliver });
     assert.equal(result.outcome, OUTCOMES.EXECUTED);
-    assert.deepEqual(calls, [["AX-1"]]);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0], "AX-1");
+    assert.match(calls[0][1], /^[0-9a-f]{64}$/, "the approval evidence is bound to the proposal's fingerprint");
     const meta = readJson(join(sessionDirFor(config, SESSION), "meta.json"));
     assert.equal(meta.status, "finished");
     assert.equal(readJson(join(sessionDirFor(config, SESSION), "morning-report.json")).session.outcome, OUTCOMES.EXECUTED);
 
-    const again = await executeSession(config, SESSION, { githubContext: CTX, handOffImpl });
+    const again = await executeSession(config, SESSION, { githubContext: CTX, verifyApproval: approved, deliver });
     assert.equal(again.outcome, OUTCOMES.ALREADY_COMPLETED);
     assert.equal(calls.length, 1);
   } finally {
@@ -156,9 +176,10 @@ test("execution is skipped when the proposal artifact is missing", async () => {
     let called = false;
     const result = await executeSession(config, SESSION, {
       githubContext: CTX,
-      handOffImpl: async () => {
+      verifyApproval: approved,
+      deliver: async () => {
         called = true;
-        return [];
+        return {};
       }
     });
     assert.equal(result.outcome, OUTCOMES.ARTIFACT_MISSING);
@@ -174,28 +195,41 @@ test("execution is blocked without an approval context and without a session id"
   const { config, cleanup } = prepared();
   try {
     const noop = async () => assert.fail("must not execute");
-    const denied = await executeSession(config, SESSION, { githubContext: { actor: "x" }, handOffImpl: noop });
+    // The real verifier: an incomplete approval context is never an approval.
+    const denied = await executeSession(config, SESSION, { githubContext: { actor: "x" }, deliver: noop });
     assert.equal(denied.outcome, OUTCOMES.APPROVAL_NOT_GRANTED);
-    const missing = await executeSession(config, "", { githubContext: CTX, handOffImpl: noop });
+    const notGranted = await executeSession(config, SESSION, { githubContext: CTX, verifyApproval: refused("APPROVAL_NOT_GRANTED"), deliver: noop });
+    assert.equal(notGranted.outcome, OUTCOMES.APPROVAL_NOT_GRANTED);
+    // An unreachable approvals API is unverified, never a rejection.
+    const unverified = await executeSession(config, SESSION, { githubContext: CTX, verifyApproval: refused("APPROVAL_UNVERIFIED"), deliver: noop });
+    assert.equal(unverified.outcome, OUTCOMES.APPROVAL_UNVERIFIED);
+    const rejected = await executeSession(config, SESSION, { githubContext: CTX, verifyApproval: refused("APPROVAL_REJECTED"), deliver: noop });
+    assert.equal(rejected.outcome, OUTCOMES.APPROVAL_REJECTED);
+    const missing = await executeSession(config, "", { githubContext: CTX, verifyApproval: approved, deliver: noop });
     assert.equal(missing.outcome, OUTCOMES.SESSION_ID_MISSING);
+    const invalid = await executeSession(config, "../etc", { githubContext: CTX, verifyApproval: approved, deliver: noop });
+    assert.equal(invalid.outcome, OUTCOMES.SESSION_ID_INVALID);
   } finally {
     cleanup();
   }
 });
 
-test("execution fails with CONFIG_MISSING when TIRION_COMMAND is not configured", async () => {
+test("execution fails with CONFIG_MISSING when no target repository is configured, and refuses NightOwl's own", async () => {
   const { config, cleanup } = prepared();
   try {
-    const unconfigured = { ...config, tirion: { command: undefined, args: ["{brief}"] } };
+    const unconfigured = { ...config, target: { repo: undefined } };
     let called = false;
     const noop = async () => {
       called = true;
-      return [];
+      return {};
     };
-    const result = await executeSession(unconfigured, SESSION, { githubContext: CTX, handOffImpl: noop, remediateImpl: noop });
+    const result = await executeSession(unconfigured, SESSION, { githubContext: CTX, verifyApproval: approved, deliver: noop });
     assert.equal(result.outcome, OUTCOMES.CONFIG_MISSING);
     assert.equal(result.ok, false);
-    assert.match(result.message, /CONFIG_MISSING: TIRION_COMMAND is not configured/);
+    assert.match(result.message, /CONFIG_MISSING/);
+    const own = await executeSession({ ...config, target: { repo: "me/nightowl-ai" } }, SESSION, { githubContext: CTX, verifyApproval: approved, deliver: noop });
+    assert.equal(own.outcome, OUTCOMES.CONFIG_MISSING);
+    assert.match(own.message, /TARGET_IS_SELF/);
     assert.equal(called, false);
     const meta = readJson(join(sessionDirFor(config, SESSION), "meta.json"));
     assert.equal(meta.status, "failed");
@@ -205,13 +239,14 @@ test("execution fails with CONFIG_MISSING when TIRION_COMMAND is not configured"
   }
 });
 
-test("cli execute exits non-zero with CONFIG_MISSING instead of reporting EXECUTED", async () => {
+test("cli execute exits non-zero when the approval cannot be verified instead of reporting EXECUTED", async () => {
   const { config, cleanup } = prepared();
   try {
-    const unconfigured = { ...config, tirion: { command: undefined, args: ["{brief}"] }, env: { GITHUB_ACTOR: "reviewer", GITHUB_RUN_ID: "7", NIGHTOWL_APPROVAL_ENVIRONMENT: "nightowl-remediation-approval" } };
-    const run = await quiet(() => main(["execute", "--session", SESSION], unconfigured));
+    // A workflow actor and run id without a token to read the approval back: never enough.
+    const unverifiable = { ...config, env: { GITHUB_ACTOR: "reviewer", GITHUB_RUN_ID: "7", NIGHTOWL_APPROVAL_ENVIRONMENT: "nightowl-remediation-approval" } };
+    const run = await quiet(() => main(["execute", "--session", SESSION], unverifiable));
     assert.equal(run.value, 1);
-    assert.match(run.errors.join("\n"), /CONFIG_MISSING/);
+    assert.match(run.errors.join("\n"), /APPROVAL_UNVERIFIED/);
   } finally {
     cleanup();
   }
@@ -236,8 +271,7 @@ test("morning report counts match the session: scan figures, proposals and appro
 
     // The execute job starts with no analysis state: only the downloaded proposal files carry the figures.
     rmSync(dir, { recursive: true, force: true });
-    const handOffImpl = async (picks) => picks.map((pick) => ({ key: pick.issue.key, status: "handed_off" }));
-    const result = await executeSession(config, SESSION, { githubContext: CTX, handOffImpl });
+    const result = await executeSession(config, SESSION, { githubContext: CTX, verifyApproval: approved, deliver: delivered });
     assert.equal(result.outcome, OUTCOMES.EXECUTED);
 
     const executed = readJson(join(dir, "morning-report.json"));
@@ -249,6 +283,8 @@ test("morning report counts match the session: scan figures, proposals and appro
     assert.equal(executed.approvals.pending, 0);
     assert.equal(executed.approvals.details.approved[0].reviewer, "reviewer");
     assert.deepEqual(executed.remediation.handedOff.sort(), ["AX-1", "AX-2"]);
+    assert.deepEqual(executed.verification.passed.sort(), ["AX-1", "AX-2"]);
+    assert.equal(executed.github.pullRequests.length, 2);
   } finally {
     cleanup();
   }
@@ -259,18 +295,28 @@ test("failed or throwing remediation is reported as EXECUTION_FAILED", async () 
   try {
     const failed = await executeSession(config, SESSION, {
       githubContext: CTX,
-      handOffImpl: async (picks) => picks.map((pick) => ({ key: pick.issue.key, status: "failed", error: "tirion crashed" }))
+      verifyApproval: approved,
+      deliver: async (_config, { proposal }) => ({ key: proposal.issue.key, status: "failed", error: "tests crashed" })
     });
     assert.equal(failed.outcome, OUTCOMES.EXECUTION_FAILED);
-    assert.match(failed.message, /tirion crashed/);
+    assert.match(failed.message, /tests crashed/);
     const thrown = await executeSession(config, SESSION, {
       githubContext: CTX,
-      handOffImpl: async () => {
+      verifyApproval: approved,
+      deliver: async () => {
         throw new Error("disk full");
       }
     });
     assert.equal(thrown.outcome, OUTCOMES.EXECUTION_FAILED);
     assert.match(thrown.message, /disk full/);
+    // A fix that did not pass verification is not a success and opens no pull request.
+    const unverified = await executeSession(config, SESSION, {
+      githubContext: CTX,
+      verifyApproval: approved,
+      deliver: async (_config, { proposal }) => ({ key: proposal.issue.key, status: "unverified", verification: { tests: "failed" } })
+    });
+    assert.equal(unverified.outcome, OUTCOMES.EXECUTION_UNVERIFIED);
+    assert.equal(unverified.ok, false);
   } finally {
     cleanup();
   }

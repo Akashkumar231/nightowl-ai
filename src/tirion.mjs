@@ -48,6 +48,11 @@ export async function handOff(accepted, context, { handoffDir, command, args }) 
       continue;
     }
     writeFileSync(brief, briefFor(issue, { ...context, reason }));
+    if (!command) {
+      // A brief on disk is not a handoff: nothing ran, so there is no marker and no "handed_off".
+      results.push({ key: issue.key, status: "brief_written", brief });
+      continue;
+    }
     if (command) {
       try {
         await run(command, args.map((arg) => arg.replaceAll("{brief}", brief)), { timeout: COMMAND_TIMEOUT_MS });

@@ -59,7 +59,7 @@ function assembleRunner({ config, models, tools, onEvent }) {
  * Runs one night, or continues it from its last saved checkpoint.
  * Returns { status: "succeeded" | "failed" | "already_finished" | "abandoned", resumed, logFile }.
  */
-export async function runNight(config, epoch, { fetchImpl, now = () => new Date() } = {}) {
+export async function runNight(config, epoch, { fetchImpl, now = () => new Date(), propose } = {}) {
   const dir = epochDir(config, epoch);
   const metaFile = join(dir, "meta.json");
   const meta = readJson(metaFile) ?? { epoch, attempts: 0 };
@@ -78,7 +78,7 @@ export async function runNight(config, epoch, { fetchImpl, now = () => new Date(
   const saved = readJson(join(dir, "checkpoint.json"));
   const resumed = saved !== undefined && saved.checkpoint.phase !== "finished";
   const models = buildModels(config);
-  const tools = createTools({ config, ledger: openLedger(config.stateDir), fetchImpl, now });
+  const tools = createTools({ config, ledger: openLedger(config.stateDir), fetchImpl, now, ...(propose ? { propose } : {}) });
   const { workflow, runner } = assembleRunner({ config, models, tools, onEvent: checkpointSaver(dir, log) });
 
   log.write("info", "night", resumed ? "resuming from saved checkpoint" : "starting", {

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert";
 import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { evidenceFor } from "./helpers/approval-evidence.mjs";
 import {
   RemediationTaskExecutor,
   createRemediationTool,
@@ -28,9 +29,8 @@ const mockCodeModel = {
     // Return deterministic response for testing
     return JSON.stringify({
       analysis: "Missing null check",
-      proposedFix: 'if (obj != null) { return obj.value; }',
       explanation: "Added null check to prevent NPE",
-      affectedLines: [42, 44]
+      files: [{ file: "src/Main.java", originalContent: "const x = obj.value;", newContent: "if (obj != null) { return obj.value; }" }]
     });
   }
 };
@@ -203,7 +203,7 @@ test("RemediationTaskExecutor approval workflow", async (t) => {
     assert.strictEqual(task.status, "APPROVAL_PENDING");
 
     // Record approval
-    task = executor.recordApproval(task, "approve", "test-approver");
+    task = executor.recordApproval(task, "approve", "test-approver", evidenceFor(task, "approve"));
     assert.strictEqual(task.status, "APPROVED");
     assert.strictEqual(task.steps.approval.decision, "approved");
     assert.strictEqual(task.steps.approval.approver, "test-approver");
@@ -248,7 +248,7 @@ test("RemediationTaskExecutor rejection workflow", async (t) => {
     task = await executor.requestApprovalStep(task);
 
     // Record rejection
-    task = executor.recordApproval(task, "reject", "test-approver");
+    task = executor.recordApproval(task, "reject", "test-approver", evidenceFor(task, "reject"));
     assert.strictEqual(task.status, "REJECTED");
     assert.strictEqual(task.steps.approval.decision, "rejected");
   } finally {

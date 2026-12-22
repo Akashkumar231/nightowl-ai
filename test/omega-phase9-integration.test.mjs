@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert";
 import { mkdirSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { evidenceFor } from "./helpers/approval-evidence.mjs";
 import {
   RemediationTaskExecutor,
   createRemediationTool,
@@ -23,9 +24,8 @@ const mockCodeModel = {
   analyze: async (prompt) => {
     return JSON.stringify({
       analysis: "Unused variable issue",
-      proposedFix: "return a + b;",
       explanation: "Removed unused variable",
-      affectedLines: [3, 5]
+      files: [{ file: "src/main.js", originalContent: "const unused = 42;", newContent: "" + "// removed" }]
     });
   }
 };
@@ -94,7 +94,7 @@ test("Phase 9: E2E - Complete remediation task lifecycle", async (t) => {
     assert.ok(task.steps.proposed.diffFingerprint);
 
     task = await executor.requestApprovalStep(task);
-    task = executor.recordApproval(task, "approve", "test-approver");
+    task = executor.recordApproval(task, "approve", "test-approver", evidenceFor(task, "approve"));
 
     assert.strictEqual(task.status, "APPROVED");
     assert.strictEqual(task.steps.approval.decision, "approved");
@@ -131,7 +131,7 @@ test("Phase 9: Approval enforcement - rejection prevents execution", async (t) =
 
     task = await executor.proposeChanges(task, { key: "TEST-002" }, "code");
     task = await executor.requestApprovalStep(task);
-    task = executor.recordApproval(task, "reject", "test-approver");
+    task = executor.recordApproval(task, "reject", "test-approver", evidenceFor(task, "reject"));
 
     assert.strictEqual(task.status, "REJECTED");
     assert.strictEqual(task.steps.approval.decision, "rejected");
@@ -168,7 +168,7 @@ test("Phase 9: Recovery - resume from checkpoint after crash", async (t) => {
 
     task = await executor.proposeChanges(task, { key: "TEST-003" }, "code");
     task = await executor.requestApprovalStep(task);
-    task = executor.recordApproval(task, "approve", "tester");
+    task = executor.recordApproval(task, "approve", "tester", evidenceFor(task, "approve", "tester"));
 
     const taskId = task.taskId;
 

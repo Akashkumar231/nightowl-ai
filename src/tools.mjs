@@ -1,16 +1,24 @@
+import { join } from "node:path";
 import { tool } from "@future-agi/omega-core";
 import { digestOf, parsePicks, pickCandidates, validatePicks } from "./safe.mjs";
 import { fetchOpenIssues, fetchQualityGate } from "./sonar.mjs";
 import { handOff } from "./tirion.mjs";
-import { remediateIssuesSerial } from "./integrations/tirion-worker.mjs";
-import { writeJsonAtomic } from "./files.mjs";
-import { acceptedFile, recordScan } from "./proposals.mjs";
+import { readJson, writeJsonAtomic } from "./files.mjs";
+import { acceptedFile, candidateFile, recordScan } from "./proposals.mjs";
+import { ProposalError, createRemediationTool } from "./omega-remediation-worker.mjs";
+import { proposeIssue } from "./remediation-pipeline.mjs";
 
 /**
- * The three tools the night workflow calls as tool steps. The agents are offered none of them: the
- * workflow decides when each runs, and only deterministic code touches SonarQube and the handoff.
+ * The tools the night workflow calls as tool steps, plus the remediation tool they share. The agents are
+ * offered none of them: the workflow decides when each runs, and only deterministic code touches
+ * SonarQube and the target repository.
+ *
+ * `handoff_to_tirion` is the planner: it runs the remediation tool once per pick. The remediation tool
+ * asks Tirion, in an isolated worktree of the target repository, for the change and saves it as a
+ * candidate. Nothing is applied, pushed or recorded as handed off here; that happens only after a human
+ * approves the proposal in GitHub.
  */
-export function createTools({ config, ledger, fetchImpl = fetch, now = () => new Date() }) {
+export function createTools({ config, ledger, fetchImpl = fetch, now = () => new Date(), propose = proposeIssue }) {
   const fetchIssues = tool({
     name: "fetch_issues",
     description: "Read open SonarQube issues and keep the ones that are safe to hand to Tirion.",
@@ -41,15 +49,31 @@ export function createTools({ config, ledger, fetchImpl = fetch, now = () => new
     }
   });
 
+  // The remediation tool: registered in the Omega runtime and the only place a proposal is created.
+  const remediation = tool(
+    createRemediationTool({
+      checkpointDir: join(config.stateDir, "omega-tasks"),
+      exec: undefined,
+      proposer: {
+        generate: async ({ issue, task }) => {
+          const result = await propose(config, { issue, reason: task.reason, epoch: task.epoch, gateStatus: task.gateStatus });
+          if (result.status !== "proposed") throw new ProposalError(result.code ?? "PROPOSAL_FAILED", result.error ?? "no proposal");
+          const candidate = readJson(candidateFile(config, task.epoch, issue.key));
+          return { files: candidate?.files, explanation: candidate?.reason ?? "" };
+        }
+      }
+    })
+  );
+
   const handoffToTirion = tool({
     name: "handoff_to_tirion",
-    description: "Hand the picked issues to Tirion with GitHub PR support, once each, skipping any pick that is not a safe candidate.",
+    description:
+      "Plan the picked issues: for each safe pick, have Tirion draft a validated change in an isolated worktree of the target repository and save it as a proposal for human approval.",
     inputSchema: { epoch: "string", picks: "string", candidatesJson: "string", gateStatus: "string" },
     execute: async ({ epoch, picks, candidatesJson, gateStatus }) => {
       const candidates = JSON.parse(candidatesJson);
       const { accepted, rejected } = validatePicks(parsePicks(picks), candidates, config.limits.maxHandoffs);
-      
-      // Record the accepted picks first: they become the session's proposals for human approval.
+
       if (config.stateDir && accepted.length > 0) {
         writeJsonAtomic(acceptedFile(config, epoch), {
           epoch,
@@ -58,57 +82,34 @@ export function createTools({ config, ledger, fetchImpl = fetch, now = () => new
         });
       }
 
-      // Try new integrated Tirion+GitHub workflow if configured
-      let results = [];
-      if (config.github?.repo) {
-        try {
-          results = await remediateIssuesSerial(
-            accepted.map(a => a.issue),
-            { epoch, gateStatus },
-            { github: config.github, tirion: config.tirion }
-          );
-        } catch (error) {
-          // Fallback to basic handoff if integrated workflow fails
-          console.warn("Integrated Tirion+GitHub workflow failed:", error.message);
-          results = await handOff(
-            accepted,
-            { epoch, gateStatus },
-            { handoffDir: config.handoffDir, command: config.tirion.command, args: config.tirion.args }
-          );
-        }
-      } else {
-        // Use basic handoff if GitHub not configured
-        results = await handOff(
-          accepted,
-          { epoch, gateStatus },
-          { handoffDir: config.handoffDir, command: config.tirion.command, args: config.tirion.args }
-        );
+      // The brief for each pick is written for humans to read; it is not a handoff and is never recorded as one.
+      await handOff(accepted, { epoch, gateStatus }, { handoffDir: config.handoffDir, command: undefined, args: [] });
+
+      const proposed = [];
+      const noChanges = [];
+      const failed = [];
+      for (const { issue, reason } of accepted) {
+        const result = await remediation.execute({ issue, sourceCode: "", sessionId: epoch, epoch, reason, gateStatus });
+        if (result.status === "approval_pending" || result.status === "awaiting_approval") proposed.push(issue.key);
+        else if (String(result.error ?? "").startsWith("NO_CHANGES")) noChanges.push(issue.key);
+        else failed.push(issue.key);
       }
-      
-      for (const result of results) {
-        if (result.status === "handed_off" || result.status === "success") await ledger.record(result.key, epoch);
-      }
-      const keysWith = (status) => results.filter((result) => result.status === status).map((result) => result.key);
-      const handedOff = keysWith("handed_off").concat(keysWith("success"));
-      const declined = keysWith("tirion_declined");
-      const noChanges = keysWith("no_changes");
-      const alreadyHandedOff = keysWith("already_handed_off");
-      const failed = keysWith("failed");
+      const list = (keys) => keys.join(", ") || "none";
       return {
         epoch,
-        handedOff,
-        declined,
+        proposed,
+        handedOff: [],
+        declined: [],
         noChanges,
-        alreadyHandedOff,
+        alreadyHandedOff: [],
         failed,
         rejectedPicks: rejected,
         summary:
-          `handed to Tirion: ${handedOff.join(", ") || "none"}; declined: ${declined.join(", ") || "none"}; ` +
-          `no changes: ${noChanges.join(", ") || "none"}; already handed: ${alreadyHandedOff.join(", ") || "none"}; ` +
-          `failed: ${failed.join(", ") || "none"}; refused by safety: ${rejected.join(", ") || "none"}`
+          `proposals for approval: ${list(proposed)}; no usable change: ${list(noChanges)}; ` +
+          `blocked or failed: ${list(failed)}; refused by safety: ${list(rejected)}. Nothing was applied.`
       };
     }
   });
 
-  return [fetchIssues, qualityGate, handoffToTirion];
+  return [fetchIssues, qualityGate, handoffToTirion, remediation];
 }

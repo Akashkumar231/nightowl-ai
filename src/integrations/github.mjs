@@ -67,7 +67,8 @@ export async function createPullRequest(
   title,
   body,
   baseBranch = "main",
-  isDraft = true
+  isDraft = true,
+  { exec = execFileAsync } = {}
 ) {
   if (!branchName || !title || !body) {
     throw new Error("branchName, title, and body are required");
@@ -78,13 +79,13 @@ export async function createPullRequest(
 
   try {
     // Check if gh CLI is available
-    await execFileAsync("gh", ["--version"], { stdio: "ignore" });
+    await exec("gh", ["--version"], { stdio: "ignore" });
   } catch (error) {
     throw new Error("GitHub CLI (gh) not found. Install from https://cli.github.com/");
   }
 
   try {
-    const { stdout } = await execFileAsync("gh", [
+    const { stdout } = await exec("gh", [
       "pr",
       "create",
       "--repo",
@@ -97,20 +98,17 @@ export async function createPullRequest(
       title,
       "--body",
       body,
-      isDraft ? "--draft" : "",
-      "--json",
-      "url,number,state"
+      isDraft ? "--draft" : ""
     ].filter(arg => arg !== ""), {
       timeout: 30000,
       encoding: "utf-8"
     });
 
-    const result = JSON.parse(stdout);
-    return {
-      url: result.url,
-      number: result.number,
-      state: result.state
-    };
+    // `gh pr create` has no --json: it prints the new pull request's URL as its last line.
+    const url = String(stdout).trim().split("\n").pop().trim();
+    const match = /\/pull\/(\d+)/.exec(url);
+    if (!match) throw new Error(`PR creation failed: no pull request URL in gh output`);
+    return { url, number: Number(match[1]), state: isDraft ? "DRAFT" : "OPEN" };
   } catch (error) {
     // Extract meaningful error message from gh CLI
     const message = error.stderr || error.message;
@@ -125,6 +123,20 @@ export async function createPullRequest(
     }
     throw new Error(`PR creation failed: ${message.split('\n')[0]}`);
   }
+}
+
+/**
+ * The most recent pull request (any state) whose head is `branchName`, or null. Used on resume so a
+ * pull request that already exists is not created twice.
+ */
+export async function findPullRequest(repoInfo, branchName, { exec = execFileAsync } = {}) {
+  const { stdout } = await exec(
+    "gh",
+    ["pr", "list", "--repo", `${repoInfo.owner}/${repoInfo.repo}`, "--head", branchName, "--state", "all", "--json", "url,number,state", "--limit", "1"],
+    { timeout: 30000, encoding: "utf-8" }
+  );
+  const list = JSON.parse(String(stdout).trim() || "[]");
+  return list[0] ?? null;
 }
 
 /**

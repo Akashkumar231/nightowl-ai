@@ -51,7 +51,8 @@ export async function fetchOpenIssues(sonar, fetchImpl = fetch) {
         resolved: "false",
         statuses: "OPEN,CONFIRMED,REOPENED",
         ps: PAGE_SIZE,
-        p: page
+        p: page,
+        ...(sonar.branch ? { branch: sonar.branch } : {})
       },
       fetchImpl
     );
@@ -66,7 +67,12 @@ export async function fetchQualityGate(sonar, fetchImpl = fetch) {
   const body = sonar.fixtureFile
     ? { projectStatus: readFixture(sonar.fixtureFile).qualityGate ?? { status: "OK" } }
     : (requireServer(sonar),
-      await getJson(sonar, "/api/qualitygates/project_status", { projectKey: sonar.projectKey }, fetchImpl));
+      await getJson(
+        sonar,
+        "/api/qualitygates/project_status",
+        { projectKey: sonar.projectKey, ...(sonar.branch ? { branch: sonar.branch } : {}) },
+        fetchImpl
+      ));
   const status = body.projectStatus ?? body;
   const failing = (status.conditions ?? [])
     .filter((condition) => condition.status === "ERROR")

@@ -5,7 +5,7 @@ import { runNight } from "./runner.mjs";
 import { runAutonomous } from "./autonomous.mjs";
 import { generateMorningReport, writeMorningReports, loadMorningReport } from "./morning-report.mjs";
 import { checkDue, epochIdFor, initSchedule, markNightDone, scheduleFile } from "./schedule.mjs";
-import { proposalDir, sessionDirFor, validateProposalDir } from "./proposals.mjs";
+import { isValidSessionId, proposalDir, sessionDirFor, validateProposalDir } from "./proposals.mjs";
 import { executeSession } from "./remediation-session.mjs";
 
 const USAGE = `Usage: node src/cli.mjs <command>
@@ -93,6 +93,10 @@ export async function main(argv, config = null, now = () => new Date()) {
     }
     case "auto": {
       const resumeSessionId = optionValue(argv, "--resume");
+      if (resumeSessionId !== undefined && !isValidSessionId(resumeSessionId)) {
+        console.error(`Error [SESSION_ID_INVALID]: ${JSON.stringify(resumeSessionId)} is not a valid NightOwl session id.`);
+        return 1;
+      }
       const result = await runAutonomous(config, { resumeSessionId, now });
       print(result);
       return result.success ? 0 : 1;
@@ -134,7 +138,7 @@ export async function main(argv, config = null, now = () => new Date()) {
       const githubContext = {
         actor: env.GITHUB_ACTOR,
         runId: env.GITHUB_RUN_ID,
-        environment: env.NIGHTOWL_APPROVAL_ENVIRONMENT
+        environment: config.approval?.environment ?? env.NIGHTOWL_APPROVAL_ENVIRONMENT
       };
       const result = await executeSession(config, sessionId, { githubContext, now });
       print(result);

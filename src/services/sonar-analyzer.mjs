@@ -54,7 +54,7 @@ export async function waitForAnalysisCompletion(config, taskId, timeoutMs = MAX_
  * Check the status of a SonarQube analysis task
  */
 async function checkAnalysisStatus(config, taskId, fetchImpl) {
-  const url = new URL(`${config.sonar.url}/api/ce/activity`);
+  const url = new URL(`${config.sonar.url}/api/ce/task`);
   url.searchParams.set("id", taskId);
 
   const headers = {
@@ -69,7 +69,7 @@ async function checkAnalysisStatus(config, taskId, fetchImpl) {
   }
 
   const body = await response.json();
-  const task = body.tasks?.[0];
+  const task = body.task ?? body.tasks?.[0];
 
   if (!task) {
     throw new Error("Task not found in SonarQube response");
