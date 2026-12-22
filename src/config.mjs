@@ -24,6 +24,15 @@ function parseArgs(value) {
   return parsed;
 }
 
+function stripTrailingSlashes(url) {
+  if (!url) return url;
+  let result = url;
+  while (result.endsWith('/')) {
+    result = result.slice(0, -1);
+  }
+  return result;
+}
+
 /** Reads every setting from the environment once; nothing else in the project touches process.env. */
 export function loadConfig(env = process.env, cwd = process.cwd()) {
   const emptyToUndefined = (value) => (value && value.trim() !== "" ? value.trim() : undefined);
@@ -32,7 +41,7 @@ export function loadConfig(env = process.env, cwd = process.cwd()) {
     runsDir: resolve(cwd, emptyToUndefined(env.RUNS_DIR) ?? "runs"),
     handoffDir: resolve(cwd, emptyToUndefined(env.HANDOFF_DIR) ?? "handoffs"),
     sonar: {
-      url: emptyToUndefined(env.SONAR_URL)?.replace(/\/+$/, ""),
+      url: stripTrailingSlashes(emptyToUndefined(env.SONAR_URL)),
       token: emptyToUndefined(env.SONAR_TOKEN),
       projectKey: emptyToUndefined(env.SONAR_PROJECT_KEY),
       fixtureFile: emptyToUndefined(env.SONAR_FIXTURE)
