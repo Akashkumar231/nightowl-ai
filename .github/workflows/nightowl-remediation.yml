@@ -5,6 +5,30 @@ on:
     - cron: '30 18 * * *'  # 18:30 UTC = 00:00 IST (midnight nightly)
   workflow_dispatch:
     inputs:
+      sonarUrl:
+        description: SonarQube server URL (overrides secrets.SONAR_URL)
+        required: false
+        default: ''
+      sonarToken:
+        description: SonarQube authentication token (overrides secrets.SONAR_TOKEN)
+        required: false
+        default: ''
+      sonarProjectKey:
+        description: SonarQube project key (overrides secrets.SONAR_PROJECT_KEY)
+        required: false
+        default: ''
+      githubRepo:
+        description: GitHub repository (owner/repo format, overrides secrets.GITHUB_REPO)
+        required: false
+        default: ''
+      targetRepositoryUrl:
+        description: Target repository URL for remediations (overrides secrets.TARGET_REPOSITORY_URL)
+        required: false
+        default: ''
+      maxHandoffs:
+        description: Maximum handoff attempts (default 5)
+        required: false
+        default: '5'
       resumeSession:
         description: Resume session ID (optional)
         required: false
@@ -14,10 +38,12 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SONAR_URL: ${{ secrets.SONAR_URL }}
-  SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-  SONAR_PROJECT_KEY: ${{ secrets.SONAR_PROJECT_KEY }}
-  TARGET_REPOSITORY_URL: ${{ secrets.TARGET_REPOSITORY_URL }}
+  SONAR_URL: ${{ inputs.sonarUrl || secrets.SONAR_URL }}
+  SONAR_TOKEN: ${{ inputs.sonarToken || secrets.SONAR_TOKEN }}
+  SONAR_PROJECT_KEY: ${{ inputs.sonarProjectKey || secrets.SONAR_PROJECT_KEY }}
+  GITHUB_REPO: ${{ inputs.githubRepo || secrets.GITHUB_REPO || '' }}
+  TARGET_REPOSITORY_URL: ${{ inputs.targetRepositoryUrl || secrets.TARGET_REPOSITORY_URL || '' }}
+  MAX_HANDOFFS: ${{ inputs.maxHandoffs || '5' }}
 
 jobs:
   # Stage A: Analysis and Proposal
@@ -119,7 +145,7 @@ jobs:
       - name: Validate approval and execute
         run: |
           node -e "
-          import('./src/integrations/github-approval-bridge.mjs').then(bridge => {
+          import('src/integrations/github-approval-bridge.mjs').then(bridge => {
             const ctx = {
               actor: '${{ github.actor }}',
               runId: '${{ github.run_id }}',
