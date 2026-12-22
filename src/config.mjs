@@ -5,6 +5,15 @@ function positiveInt(value, fallback) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+/** Scan window in minutes: NIGHT_SHIFT_DURATION_MINUTES wins, then legacy NIGHT_SHIFT_DURATION_HOURS, then 15. */
+function durationMinutes(env) {
+  const minutes = Number.parseInt(env.NIGHT_SHIFT_DURATION_MINUTES ?? "", 10);
+  if (Number.isFinite(minutes) && minutes > 0) return minutes;
+  const hours = Number.parseInt(env.NIGHT_SHIFT_DURATION_HOURS ?? "", 10);
+  if (Number.isFinite(hours) && hours > 0) return hours * 60;
+  return 15;
+}
+
 function hourUtc(value, fallback) {
   const parsed = Number.parseInt(value ?? "", 10);
   return Number.isInteger(parsed) && parsed >= 0 && parsed <= 23 ? parsed : fallback;
@@ -71,7 +80,8 @@ export function loadConfig(env = process.env, cwd = process.cwd(), overrides = {
     },
     scheduleHourUtc: hourUtc(env.SCHEDULE_HOUR_UTC, 2),
     scanIntervalMinutes: positiveInt(env.SCAN_INTERVAL_MINUTES, 10),
-    nightShiftDurationHours: positiveInt(env.NIGHT_SHIFT_DURATION_HOURS, 1),
+    nightShiftDurationMinutes: durationMinutes(env),
+    nightShiftRunOnStart: ["1", "true", "yes"].includes((env.NIGHT_SHIFT_RUN_ON_START ?? "").trim().toLowerCase()),
     liveModel: emptyToUndefined(env.OMEGA_LIVE_MODEL),
     tirion: {
       command: emptyToUndefined(env.TIRION_COMMAND),

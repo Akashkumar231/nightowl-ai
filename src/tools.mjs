@@ -3,6 +3,8 @@ import { digestOf, parsePicks, pickCandidates, validatePicks } from "./safe.mjs"
 import { fetchOpenIssues, fetchQualityGate } from "./sonar.mjs";
 import { handOff } from "./tirion.mjs";
 import { remediateIssuesSerial } from "./integrations/tirion-worker.mjs";
+import { writeJsonAtomic } from "./files.mjs";
+import { acceptedFile } from "./proposals.mjs";
 
 /**
  * The three tools the night workflow calls as tool steps. The agents are offered none of them: the
@@ -42,6 +44,15 @@ export function createTools({ config, ledger, fetchImpl = fetch, now = () => new
       const candidates = JSON.parse(candidatesJson);
       const { accepted, rejected } = validatePicks(parsePicks(picks), candidates, config.limits.maxHandoffs);
       
+      // Record the accepted picks first: they become the session's proposals for human approval.
+      if (config.stateDir && accepted.length > 0) {
+        writeJsonAtomic(acceptedFile(config, epoch), {
+          epoch,
+          gateStatus,
+          accepted: accepted.map(({ issue, reason }) => ({ issue, reason }))
+        });
+      }
+
       // Try new integrated Tirion+GitHub workflow if configured
       let results = [];
       if (config.github?.repo) {

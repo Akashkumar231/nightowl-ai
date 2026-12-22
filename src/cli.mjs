@@ -1,11 +1,12 @@
 import { pathToFileURL } from "node:url";
-import { join } from "node:path";
 import { loadConfig } from "./config.mjs";
 import { readJson } from "./files.mjs";
 import { runNight } from "./runner.mjs";
 import { runAutonomous } from "./autonomous.mjs";
 import { generateMorningReport, writeMorningReports, loadMorningReport } from "./morning-report.mjs";
 import { checkDue, epochIdFor, initSchedule, markNightDone, scheduleFile } from "./schedule.mjs";
+import { proposalDir, sessionDirFor, validateProposalDir } from "./proposals.mjs";
+import { executeSession } from "./remediation-session.mjs";
 
 const USAGE = `Usage: node src/cli.mjs <command>
 
@@ -13,8 +14,10 @@ const USAGE = `Usage: node src/cli.mjs <command>
   tick      run tonight's night if it is due; safe to call from cron every 15 minutes
   run       run (or resume) a night now, outside the schedule; --epoch <id> resumes a named night
   status    show the schedule
-  auto      run one-hour autonomous workflow (NIGHT_SHIFT_DURATION_HOURS); --resume <sessionId> to resume a session
-  report    generate morning report for a session; --session <sessionId> required`;
+  auto      run 15-minute autonomous workflow (NIGHT_SHIFT_DURATION_MINUTES); --resume <sessionId> to resume a session
+  report    print the morning report of a session; --session <sessionId> required
+  check-proposals  validate the proposal files of a session; --session <sessionId> required, --dir <path> optional
+  execute   execute the approved proposals of a session; --session <sessionId> required`;
 
 function optionValue(argv, name) {
   const index = argv.indexOf(name);
@@ -101,15 +104,43 @@ export async function main(argv, config = null, now = () => new Date()) {
         console.error("Error: --session <sessionId> is required");
         return 1;
       }
-      const sessionDir = join(config.stateDir, "epochs", sessionId);
+      const sessionDir = sessionDirFor(config, sessionId);
+      let report;
       try {
-        const report = loadMorningReport(sessionDir);
-        print(report);
-        return report ? 0 : 1;
+        report = loadMorningReport(sessionDir);
       } catch (error) {
-        console.error(`Error loading report for session ${sessionId}:`, error.message);
+        console.error(`Error [REPORT_UNREADABLE]: Session report for ${sessionId} could not be loaded: ${error.message}`);
         return 1;
       }
+      if (!report) {
+        console.error(`Error [REPORT_MISSING]: Session report for ${sessionId} could not be loaded: no morning-report.json in ${sessionDir}.`);
+        return 1;
+      }
+      print(report);
+      return 0;
+    }
+    case "check-proposals": {
+      const sessionId = optionValue(argv, "--session");
+      const check = validateProposalDir(optionValue(argv, "--dir") ?? proposalDir(config), sessionId);
+      if (!check.ok) {
+        console.error(`Error [${check.code}]: ${check.message}`);
+        return 1;
+      }
+      print({ sessionId, proposalCount: check.files.length, files: check.files });
+      return 0;
+    }
+    case "execute": {
+      const sessionId = optionValue(argv, "--session");
+      const env = config.env ?? process.env;
+      const githubContext = {
+        actor: env.GITHUB_ACTOR,
+        runId: env.GITHUB_RUN_ID,
+        environment: env.NIGHTOWL_APPROVAL_ENVIRONMENT
+      };
+      const result = await executeSession(config, sessionId, { githubContext, now });
+      print(result);
+      if (!result.ok) console.error(`Error [${result.outcome}]: ${result.message}`);
+      return result.ok ? 0 : 1;
     }
     default:
       console.log(USAGE);

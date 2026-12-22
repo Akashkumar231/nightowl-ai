@@ -60,7 +60,8 @@ export function generateMorningReport(sessionDir, config) {
   const duration = finishedAt ? finishedAt.getTime() - startedAt.getTime() : null;
   
   // Parse workflow output
-  const workflowOutput = checkpoint?.state?.report || {};
+  const execution = readJson(join(sessionDir, 'execution.json'));
+  const workflowOutput = checkpoint?.state?.report || execution?.report || {};
   
   // Load task checkpoints for approval summary
   const taskCheckpoints = checkpoint?.tasks || [];
@@ -76,6 +77,8 @@ export function generateMorningReport(sessionDir, config) {
       duration: formatDuration(duration),
       durationMs: duration,
       status: meta.status || 'unknown',
+      outcome: meta.outcome || null,
+      proposalCount: meta.proposalCount ?? null,
       attempts: meta.attempts || 0,
       error: meta.error || null
     },

@@ -39,7 +39,7 @@ test("main report without --session returns 1", async () => {
 test("main auto --resume reaches the named session instead of starting a new one", async () => {
   const stateDir = mkdtempSync(join(tmpdir(), "nightowl-cli-"));
   try {
-    const config = { stateDir, runsDir: join(stateDir, "runs"), nightShiftDurationHours: 1, scanIntervalMinutes: 10 };
+    const config = { stateDir, runsDir: join(stateDir, "runs"), nightShiftDurationMinutes: 15, scanIntervalMinutes: 10 };
     const code = await withQuietConsole(() => main(["auto", "--resume", "no-such-session"], config));
     assert.equal(code, 1);
   } finally {

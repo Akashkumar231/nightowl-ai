@@ -47,48 +47,63 @@ env:
 
 jobs:
   # Stage A: Analysis and Proposal
+  # Ends in exactly one outcome: PROPOSALS_READY (artifact uploaded), NO_PROPOSALS or ANALYSIS_FAILED.
   analyze-and-propose:
     name: Analyze Issues and Generate Proposals
     runs-on: ubuntu-latest
-    timeout-minutes: 90  # 1-hour autonomous scan window plus setup margin
+    timeout-minutes: 30  # 15-minute autonomous scan window plus setup margin
     outputs:
       sessionId: ${{ steps.analysis.outputs.sessionId }}
       proposalCount: ${{ steps.analysis.outputs.proposalCount }}
-      proposalArtifact: ${{ steps.analysis.outputs.artifact }}
-    
+      outcome: ${{ steps.analysis.outputs.outcome }}
+      artifactUploaded: ${{ steps.handoff.outputs.artifactUploaded }}
+
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      
+
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
           cache: 'npm'
-      
+
       - name: Install dependencies
         run: npm ci --ignore-scripts
-      
-      - name: Run autonomous analysis (1-hour window)
+
+      - name: Run autonomous analysis (15-minute window)
         id: analysis
         shell: bash
+        env:
+          # Analysis only prepares proposals: no Tirion run and no pull requests before approval.
+          TIRION_COMMAND: ''
+          GITHUB_REPO: ''
+          NIGHT_SHIFT_RUN_ON_START: 'true'
         run: |
           node --input-type=module << 'EOF'
           import { appendFileSync } from 'node:fs';
           import { loadConfig } from './src/config.mjs';
           import { runAutonomous } from './src/autonomous.mjs';
 
-          console.log('Starting 1-hour autonomous analysis session...');
+          console.log('Starting autonomous analysis session...');
           const result = await runAutonomous(loadConfig(), { now: () => new Date() });
-          console.log('Session complete:', result.sessionId);
+          const outcome = result.outcome || 'ANALYSIS_FAILED';
+          const proposalCount = result.proposalCount || 0;
+          console.log(`Analysis finished: session=${result.sessionId ?? '(none)'} outcome=${outcome} proposals=${proposalCount}`);
+
+          if (!result.sessionId) {
+            console.log(`::error title=ANALYSIS_FAILED::Analysis did not create a session (${result.reason ?? 'unknown reason'}).`);
+            process.exit(1);
+          }
 
           const durationMs = result.startedAt && result.endedAt
             ? new Date(result.endedAt).getTime() - new Date(result.startedAt).getTime()
             : 0;
           const outputs = {
             sessionId: result.sessionId,
-            proposalCount: result.proposalCount || 0,
+            proposalCount,
+            outcome,
             ANALYSIS_SESSIONID: result.sessionId,
-            PROPOSAL_COUNT: result.proposalCount || 0,
+            PROPOSAL_COUNT: proposalCount,
             ANALYSIS_TICKS: result.ticks || 0,
             ANALYSIS_DURATION_MS: durationMs
           };
@@ -96,41 +111,100 @@ jobs:
             const lines = Object.entries(outputs).map(([key, value]) => `${key}=${value}`);
             appendFileSync(process.env.GITHUB_OUTPUT, lines.join('\n') + '\n');
           }
-          process.exit(result.success ? 0 : 1);
+
+          if (!result.success) {
+            console.log(`::error title=ANALYSIS_FAILED::Analysis failed (${result.reason}): ${result.error ?? 'every night in the session failed; see the run log'}`);
+            process.exit(1);
+          }
+          if (outcome === 'NO_PROPOSALS') {
+            console.log('::notice title=NO_PROPOSALS::Analysis found zero proposals. No artifact will be uploaded and approval is not requested.');
+          }
           EOF
-      
+
+      - name: Verify proposal files before upload
+        if: steps.analysis.outputs.outcome == 'PROPOSALS_READY'
+        shell: bash
+        env:
+          SESSION_ID: ${{ steps.analysis.outputs.sessionId }}
+        run: node src/cli.mjs check-proposals --session "$SESSION_ID"
+
       - name: Upload proposal artifacts
-        if: success()
+        id: upload
+        if: steps.analysis.outputs.outcome == 'PROPOSALS_READY'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: remediation-proposals-${{ steps.analysis.outputs.sessionId }}
           path: state/proposals/
+          if-no-files-found: error
           retention-days: 1
-      
-      - name: Create proposal summary
-        id: summary
+
+      - name: Confirm proposal handoff
+        id: handoff
+        if: steps.upload.outputs.artifact-id != ''
+        shell: bash
+        run: echo "artifactUploaded=true" >> "$GITHUB_OUTPUT"
+
+      - name: Report analysis result
+        if: always()
+        shell: bash
+        env:
+          ANALYSIS_STEP: ${{ steps.analysis.outcome }}
+          UPLOAD_STEP: ${{ steps.upload.outcome }}
+          SESSION_ID: ${{ steps.analysis.outputs.sessionId }}
+          OUTCOME: ${{ steps.analysis.outputs.outcome }}
+          PROPOSALS: ${{ steps.analysis.outputs.proposalCount }}
+          UPLOADED: ${{ steps.handoff.outputs.artifactUploaded }}
         run: |
-          echo "Generated ${{ steps.analysis.outputs.proposalCount }} remediation proposals"
-          echo "Session ID: ${{ steps.analysis.outputs.sessionId }}"
+          {
+            echo "### NightOwl analysis"
+            echo "- Session: \`${SESSION_ID:-none}\`"
+            echo "- Outcome: \`${OUTCOME:-none}\` (${PROPOSALS:-0} proposals)"
+            if [ "$ANALYSIS_STEP" != "success" ]; then
+              echo "- ANALYSIS_FAILED: the analysis step ${ANALYSIS_STEP}."
+            elif [ "$OUTCOME" = "NO_PROPOSALS" ]; then
+              echo "- NO_PROPOSALS: nothing to approve; approval and execution are skipped."
+            elif [ "$UPLOADED" = "true" ]; then
+              echo "- Proposal artifact uploaded; waiting for human approval."
+            else
+              echo "- Proposal artifact was not uploaded (upload step: ${UPLOAD_STEP:-skipped}); approval is blocked."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$ANALYSIS_STEP" = "success" ] && [ "$OUTCOME" = "PROPOSALS_READY" ] && [ "$UPLOADED" != "true" ]; then
+            echo "::error title=ARTIFACT_NOT_UPLOADED::Proposal artifact was not uploaded; approval is blocked."
+            exit 1
+          fi
 
   # Stage B: Human Approval (GitHub Environment Protection)
+  # Only reachable when analysis produced proposals and the artifact really exists.
   request-approval:
     name: Request Human Approval
     runs-on: ubuntu-latest
     needs: analyze-and-propose
+    if: >-
+      needs.analyze-and-propose.result == 'success' &&
+      needs.analyze-and-propose.outputs.outcome == 'PROPOSALS_READY' &&
+      needs.analyze-and-propose.outputs.artifactUploaded == 'true' &&
+      needs.analyze-and-propose.outputs.sessionId != '' &&
+      needs.analyze-and-propose.outputs.proposalCount != '' &&
+      needs.analyze-and-propose.outputs.proposalCount != '0'
     environment:
       name: nightowl-remediation-approval
       # Required reviewers configured in GitHub repo settings:
       # Settings → Environments → nightowl-remediation-approval → Required reviewers
-    
     outputs:
-      approved: 'true'
-    
+      sessionId: ${{ needs.analyze-and-propose.outputs.sessionId }}
+      proposalCount: ${{ needs.analyze-and-propose.outputs.proposalCount }}
+
     steps:
       - name: Approval granted
+        shell: bash
+        env:
+          SESSION_ID: ${{ needs.analyze-and-propose.outputs.sessionId }}
+          PROPOSALS: ${{ needs.analyze-and-propose.outputs.proposalCount }}
+          REVIEWER: ${{ github.actor }}
         run: |
-          echo "Remediation proposals approved by GitHub reviewer"
-          echo "Session: ${{ needs.analyze-and-propose.outputs.sessionId }}"
+          echo "Remediation proposals approved by ${REVIEWER}"
+          echo "Session: ${SESSION_ID}, proposals: ${PROPOSALS}"
 
   # Stage C: Validate Approval and Execute
   execute-approved-remediations:
@@ -138,27 +212,58 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360  # 6-hour execution window
     needs: [analyze-and-propose, request-approval]
-    if: needs.request-approval.outputs.approved == 'true'
-    
+    if: needs.request-approval.result == 'success'
+    env:
+      SESSION_ID: ${{ needs.request-approval.outputs.sessionId }}
+
     steps:
+      - name: Verify approved session ID
+        shell: bash
+        env:
+          ANALYZED_SESSION_ID: ${{ needs.analyze-and-propose.outputs.sessionId }}
+        run: |
+          if [ -z "$SESSION_ID" ]; then
+            echo "::error title=SESSION_ID_MISSING::Approved session ID is missing."
+            exit 1
+          fi
+          if [ "$SESSION_ID" != "$ANALYZED_SESSION_ID" ]; then
+            echo "::error title=SESSION_ID_MISMATCH::Approved session ${SESSION_ID} does not match analyzed session ${ANALYZED_SESSION_ID}."
+            exit 1
+          fi
+
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      
+
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
           cache: 'npm'
-      
+
       - name: Install dependencies
         run: npm ci --ignore-scripts
-      
+
       - name: Download proposals
+        id: download
+        continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: remediation-proposals-${{ needs.analyze-and-propose.outputs.sessionId }}
+          name: remediation-proposals-${{ needs.request-approval.outputs.sessionId }}
           path: state/proposals/
-      
-      - name: Validate approval and execute
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Validate proposal artifact
+        id: validate
+        shell: bash
+        env:
+          DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
+        run: |
+          if [ "$DOWNLOAD_OUTCOME" != "success" ]; then
+            echo "::error title=ARTIFACT_MISSING::Proposal artifact remediation-proposals-${SESSION_ID} could not be downloaded (download step: ${DOWNLOAD_OUTCOME}). Approval validation and execution are skipped."
+            exit 1
+          fi
+          node src/cli.mjs check-proposals --session "$SESSION_ID"
+
+      - name: Validate approval context
         shell: bash
         env:
           APPROVER: ${{ github.actor }}
@@ -176,67 +281,131 @@ jobs:
             throw new Error('Invalid GitHub approval context');
           }
           console.log('Approval validated from: ' + ctx.actor);
-          console.log('Proceeding with remediation execution');
           EOF
-      
-      - name: Execute approved remediations (6-hour window)
+
+      - name: Check remediation token
+        id: token
         shell: bash
         env:
-          SESSION_ID: ${{ needs.analyze-and-propose.outputs.sessionId }}
+          # Token for the repository that receives the fixes (GITHUB_REPO). The value is never printed.
+          GH_TOKEN: ${{ secrets.SPRINGPETCLINIC_PAT }}
         run: |
-          node --input-type=module << 'EOF'
-          import { main } from './src/cli.mjs';
+          if [ -n "$GITHUB_REPO" ] && [ -z "$GH_TOKEN" ]; then
+            echo "::error title=PAT_MISSING::GITHUB_REPO is set but the SPRINGPETCLINIC_PAT secret is empty or missing. Add it under Settings > Secrets and variables > Actions. Execution is skipped."
+            exit 1
+          fi
+          if [ -z "$GITHUB_REPO" ]; then
+            echo "::notice title=PAT_NOT_NEEDED::GITHUB_REPO is not set, so briefs are written but no pull requests are opened."
+          fi
 
-          // main() returns the exit code (0 = succeeded or already finished).
-          const code = await main(['run', '--session', process.env.SESSION_ID]);
-          process.exit(code);
-          EOF
-      
-      - name: Generate morning report
-        if: always()
+      - name: Execute approved remediations
+        id: execute
         shell: bash
         env:
-          SESSION_ID: ${{ needs.analyze-and-propose.outputs.sessionId }}
+          NIGHTOWL_APPROVAL_ENVIRONMENT: nightowl-remediation-approval
+          TIRION_COMMAND: ${{ secrets.TIRION_COMMAND || '' }}
+          TIRION_ARGS: ${{ secrets.TIRION_ARGS || '' }}
+          GH_TOKEN: ${{ secrets.SPRINGPETCLINIC_PAT }}
         run: |
-          node --input-type=module << 'EOF'
-          import { main } from './src/cli.mjs';
+          if [ -n "$GH_TOKEN" ]; then
+            gh auth setup-git >/dev/null 2>&1 || echo "::warning title=GIT_CREDENTIALS::Could not configure git credentials for gh."
+          fi
+          node src/cli.mjs execute --session "$SESSION_ID"
 
-          // main() returns the exit code (0 = report loaded).
-          const code = await main(['report', '--session', process.env.SESSION_ID]);
-          process.exit(code);
-          EOF
-      
+      - name: Load session report
+        id: report
+        if: always() && steps.validate.outcome == 'success'
+        shell: bash
+        run: node src/cli.mjs report --session "$SESSION_ID"
+
       - name: Upload morning reports
-        if: always()
+        if: always() && hashFiles(format('state/epochs/{0}/morning-report.json', needs.request-approval.outputs.sessionId)) != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: nightowl-morning-report-${{ needs.analyze-and-propose.outputs.sessionId }}
-          path: state/epochs/
+          name: nightowl-morning-report-${{ needs.request-approval.outputs.sessionId }}
+          path: state/epochs/${{ needs.request-approval.outputs.sessionId }}/
+          if-no-files-found: error
           retention-days: 30
+
+      - name: Summarize execution
+        if: always()
+        shell: bash
+        env:
+          DOWNLOAD: ${{ steps.download.outcome }}
+          VALIDATE: ${{ steps.validate.outcome }}
+          TOKEN_CHECK: ${{ steps.token.outcome }}
+          EXECUTE: ${{ steps.execute.outcome }}
+          REPORT: ${{ steps.report.outcome }}
+        run: |
+          {
+            echo "### NightOwl execution for \`${SESSION_ID}\`"
+            echo "- Download: ${DOWNLOAD} / validation: ${VALIDATE} / token check: ${TOKEN_CHECK:-skipped}"
+            echo "- Execution: ${EXECUTE:-skipped} / report: ${REPORT:-skipped}"
+            if [ "$VALIDATE" != "success" ]; then
+              echo "- Execution was skipped because the proposal artifact was missing or invalid."
+            elif [ "$REPORT" != "success" ]; then
+              echo "- The session report could not be loaded."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # Failure Handling
   handle-approval-rejection:
     name: Handle Approval Rejection
     runs-on: ubuntu-latest
-    if: failure() && needs.request-approval.result == 'failure'
+    if: always() && needs.request-approval.result == 'failure'
     needs: [analyze-and-propose, request-approval]
-    
-    steps:
-      - name: Log rejection
-        run: |
-          echo "Remediation proposals were rejected by GitHub reviewer"
-          echo "No code changes have been applied"
-          echo "Session: ${{ needs.analyze-and-propose.outputs.sessionId }}"
 
-  # Cleanup
+    steps:
+      - name: Record rejection
+        shell: bash
+        env:
+          SESSION_ID: ${{ needs.analyze-and-propose.outputs.sessionId }}
+        run: |
+          echo "::error title=APPROVAL_NOT_GRANTED::Remediation proposals for session ${SESSION_ID} were rejected or the approval was not granted. No remediation was applied."
+          {
+            echo "### Approval not granted"
+            echo "- Session: \`${SESSION_ID}\`"
+            echo "- No remediation was applied; execution was skipped."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Cleanup: runs after remediation is finished (or skipped) and never fails the run.
   cleanup-artifacts:
     name: Cleanup Temporary Artifacts
     runs-on: ubuntu-latest
-    if: always()
-    needs: [analyze-and-propose, execute-approved-remediations]
-    
+    continue-on-error: true
+    needs: [analyze-and-propose, request-approval, execute-approved-remediations]
+    if: >-
+      always() &&
+      needs.analyze-and-propose.outputs.sessionId != '' &&
+      needs.analyze-and-propose.outputs.artifactUploaded == 'true'
+    permissions:
+      actions: write
+
     steps:
-      - name: Delete temporary proposal artifacts
-        uses: geekyeggo/delete-artifact@3328f8ffce255953538861dc81b897fcf13f7065 # v2.0.0
-        with:
-          name: remediation-proposals-${{ needs.analyze-and-propose.outputs.sessionId }}
+      - name: Delete temporary proposal artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          SESSION_ID: ${{ needs.analyze-and-propose.outputs.sessionId }}
+        run: |
+          name="remediation-proposals-${SESSION_ID}"
+          if ! ids=$(gh api --paginate "repos/${REPO}/actions/runs/${RUN_ID}/artifacts" --jq ".artifacts[] | select(.name == \"${name}\") | .id"); then
+            echo "::error title=CLEANUP_FAILED::Could not list artifacts to clean up ${name}."
+            exit 1
+          fi
+          if [ -z "$ids" ]; then
+            echo "::notice title=CLEANUP_SKIPPED::Artifact ${name} is already absent; nothing to delete."
+            exit 0
+          fi
+          status=0
+          for id in $ids; do
+            if gh api -X DELETE "repos/${REPO}/actions/artifacts/${id}"; then
+              echo "Deleted artifact ${name} (id ${id})."
+            else
+              echo "::error title=CLEANUP_FAILED::Could not delete artifact ${name} (id ${id})."
+              status=1
+            fi
+          done
+          exit $status

@@ -30,18 +30,28 @@ sonarUrlTestCases.forEach(([description, input, expected]) => {
   testSonarUrl(description, input, expected);
 });
 
-test("loadConfig defaults the autonomous scan duration to 1 hour", () => {
+test("loadConfig defaults the autonomous scan duration to 15 minutes", () => {
   const config = loadConfig({}, ".");
-  assert.equal(config.nightShiftDurationHours, 1);
-  assert.equal(config.nightShiftDurationHours * 60 * 60 * 1000, 3_600_000);
+  assert.equal(config.nightShiftDurationMinutes, 15);
+  assert.equal(config.nightShiftDurationMinutes * 60 * 1000, 900_000);
 });
 
-test("loadConfig honors NIGHT_SHIFT_DURATION_HOURS override", () => {
-  const config = loadConfig({ NIGHT_SHIFT_DURATION_HOURS: "6" }, ".");
-  assert.equal(config.nightShiftDurationHours, 6);
+test("loadConfig honors NIGHT_SHIFT_DURATION_MINUTES override", () => {
+  assert.equal(loadConfig({ NIGHT_SHIFT_DURATION_MINUTES: "60" }, ".").nightShiftDurationMinutes, 60);
 });
 
-test("loadConfig falls back to 1 hour for an invalid NIGHT_SHIFT_DURATION_HOURS", () => {
-  assert.equal(loadConfig({ NIGHT_SHIFT_DURATION_HOURS: "0" }, ".").nightShiftDurationHours, 1);
-  assert.equal(loadConfig({ NIGHT_SHIFT_DURATION_HOURS: "abc" }, ".").nightShiftDurationHours, 1);
+test("loadConfig still honors legacy NIGHT_SHIFT_DURATION_HOURS", () => {
+  assert.equal(loadConfig({ NIGHT_SHIFT_DURATION_HOURS: "6" }, ".").nightShiftDurationMinutes, 360);
+});
+
+test("NIGHT_SHIFT_DURATION_MINUTES takes precedence over NIGHT_SHIFT_DURATION_HOURS", () => {
+  const env = { NIGHT_SHIFT_DURATION_MINUTES: "30", NIGHT_SHIFT_DURATION_HOURS: "6" };
+  assert.equal(loadConfig(env, ".").nightShiftDurationMinutes, 30);
+});
+
+test("loadConfig falls back to 15 minutes for invalid duration values", () => {
+  for (const bad of ["0", "-5", "abc", ""]) {
+    assert.equal(loadConfig({ NIGHT_SHIFT_DURATION_MINUTES: bad }, ".").nightShiftDurationMinutes, 15);
+    assert.equal(loadConfig({ NIGHT_SHIFT_DURATION_HOURS: bad }, ".").nightShiftDurationMinutes, 15);
+  }
 });
