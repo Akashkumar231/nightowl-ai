@@ -90,6 +90,15 @@ GitHub Actions requires credentials to connect to SonarQube and the target repos
 - Access: Use `https://` with GitHub token or deploy key
 - Recommendation: Create a deploy key if accessing a private repository
 
+#### Token for the target repository (pull requests)
+
+**GH_TOKEN** (the `ghToken` run input, or the `SPRINGPETCLINIC_PAT` / `GH_TOKEN` secret)
+- Purpose: lets the execute stage push `fix/sonarqube-*` branches and open pull requests in `GITHUB_REPO`
+- Resolution order: `ghToken` input, then `SPRINGPETCLINIC_PAT`, then `GH_TOKEN` secret. `GITHUB_TOKEN` is not used, because it cannot write to another repository
+- Scope: a fine-grained token limited to the target repository, with Contents and Pull requests set to read and write
+- Prefer a secret over the input: dispatch inputs are visible to anyone who can read the run. The workflow masks the value in logs and never prints it
+- Only needed when `GITHUB_REPO` is set; without it briefs are written and no pull requests are opened
+
 #### Optional Secrets
 
 **GITHUB_DEPLOY_KEY** (if targeting private repos)

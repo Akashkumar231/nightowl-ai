@@ -25,6 +25,13 @@ on:
         description: Target repository URL for remediations (overrides secrets.TARGET_REPOSITORY_URL)
         required: false
         default: ''
+      ghToken:
+        description: >-
+          GH_TOKEN for the target repository (GITHUB_REPO): used to push fix branches and open pull requests.
+          Leave empty to use the SPRINGPETCLINIC_PAT or GH_TOKEN secret. Prefer the secret; dispatch inputs are
+          visible to anyone who can read the run.
+        required: false
+        default: ''
       maxHandoffs:
         description: Maximum handoff attempts (default 5)
         required: false
@@ -287,11 +294,17 @@ jobs:
         id: token
         shell: bash
         env:
-          # Token for the repository that receives the fixes (GITHUB_REPO). The value is never printed.
-          GH_TOKEN: ${{ secrets.SPRINGPETCLINIC_PAT }}
+          # Token for the repository that receives the fixes (GITHUB_REPO). Order: ghToken input, then the
+          # SPRINGPETCLINIC_PAT secret, then the GH_TOKEN secret. GITHUB_TOKEN is not a fallback: it cannot
+          # write to another repository. The value is never printed.
+          GH_TOKEN: ${{ inputs.ghToken || secrets.SPRINGPETCLINIC_PAT || secrets.GH_TOKEN }}
         run: |
+          # Inputs are not masked automatically (secrets are), so mask the value for every later line.
+          if [ -n "$GH_TOKEN" ]; then
+            echo "::add-mask::$GH_TOKEN"
+          fi
           if [ -n "$GITHUB_REPO" ] && [ -z "$GH_TOKEN" ]; then
-            echo "::error title=PAT_MISSING::GITHUB_REPO is set but the SPRINGPETCLINIC_PAT secret is empty or missing. Add it under Settings > Secrets and variables > Actions. Execution is skipped."
+            echo "::error title=TOKEN_MISSING::GITHUB_REPO is set but no token was provided: set the ghToken input or the SPRINGPETCLINIC_PAT or GH_TOKEN secret. Execution is skipped."
             exit 1
           fi
           if [ -z "$GITHUB_REPO" ]; then
@@ -305,9 +318,10 @@ jobs:
           NIGHTOWL_APPROVAL_ENVIRONMENT: nightowl-remediation-approval
           TIRION_COMMAND: ${{ secrets.TIRION_COMMAND || '' }}
           TIRION_ARGS: ${{ secrets.TIRION_ARGS || '' }}
-          GH_TOKEN: ${{ secrets.SPRINGPETCLINIC_PAT }}
+          GH_TOKEN: ${{ inputs.ghToken || secrets.SPRINGPETCLINIC_PAT || secrets.GH_TOKEN }}
         run: |
           if [ -n "$GH_TOKEN" ]; then
+            echo "::add-mask::$GH_TOKEN"
             gh auth setup-git >/dev/null 2>&1 || echo "::warning title=GIT_CREDENTIALS::Could not configure git credentials for gh."
           fi
           node src/cli.mjs execute --session "$SESSION_ID"
