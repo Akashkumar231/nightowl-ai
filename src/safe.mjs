@@ -5,6 +5,8 @@ const SEVERITY_RANK = { MAJOR: 0, MINOR: 1, INFO: 2 };
 const OPEN_STATUSES = new Set(["OPEN", "REOPENED", "CONFIRMED"]);
 const RISKY_TAGS = new Set(["security", "cwe", "owasp", "sql", "cert", "concurrency"]);
 const MAX_CANDIDATES = 25;
+const MAX_JSON_SEARCH_DISTANCE = 100000; // Max 100KB per JSON structure search
+const MAX_NESTING_DEPTH = 100; // Max 100 levels of nesting
 
 /**
  * The deterministic safety rule. An issue is safe to hand to Tirion only when it is a small code
@@ -64,7 +66,8 @@ export function parsePicks(text) {
   const candidates = [text];
   
   // Extract potential JSON objects/arrays by scanning for matching brackets.
-  // Avoid regex backtracking by using character-by-character depth counting.
+  // Avoid catastrophic backtracking by using character-by-character depth counting
+  // with early exit limits (max search distance and nesting depth).
   for (let i = 0; i < text.length; i++) {
     const char = text[i];
     if (char !== '[' && char !== '{') continue;
@@ -75,7 +78,10 @@ export function parsePicks(text) {
     let escapeNext = false;
     let j = i + 1;
     
-    while (j < text.length) {
+    // Limit search distance to prevent O(n²) behavior with malformed input
+    const searchLimit = Math.min(text.length, i + MAX_JSON_SEARCH_DISTANCE);
+    
+    while (j < searchLimit) {
       const c = text[j];
       
       if (escapeNext) {
@@ -97,8 +103,11 @@ export function parsePicks(text) {
       }
       
       if (!inString) {
-        if (c === char) depth++;
-        else if (c === closingChar) {
+        if (c === char) {
+          depth++;
+          // Early exit if nesting exceeds limit (real JSON rarely has >100 levels)
+          if (depth > MAX_NESTING_DEPTH) break;
+        } else if (c === closingChar) {
           depth--;
           if (depth === 0) {
             candidates.push(text.substring(i, j + 1));
