@@ -101,11 +101,11 @@ function updateSessionInfo() {
       <div class="session-time">
         <div class="time-item">
           <label>Started</label>
-          <value>${formatTime(startTime)}</value>
+          <span class="value">${formatTime(startTime)}</span>
         </div>
         <div class="time-item">
           <label>Elapsed</label>
-          <value>${formatDuration(elapsed)}</value>
+          <span class="value">${formatDuration(elapsed)}</span>
         </div>
       </div>
       <label>Progress: ${Math.round(elapsedPercent)}%</label>
@@ -115,11 +115,11 @@ function updateSessionInfo() {
       <div class="session-time">
         <div class="time-item">
           <label>Ticks</label>
-          <value>${session.ticks || 0}</value>
+          <span class="value">${session.ticks || 0}</span>
         </div>
         <div class="time-item">
           <label>Status</label>
-          <value>${session.completedAt ? 'Completed' : session.abandonedAt ? 'Abandoned' : 'Running'}</value>
+          <span class="value">${session.completedAt ? 'Completed' : session.abandonedAt ? 'Abandoned' : 'Running'}</span>
         </div>
       </div>
     </div>
@@ -313,9 +313,11 @@ function formatDuration(ms) {
 /**
  * Initialize dashboard on page load
  */
-document.addEventListener('DOMContentLoaded', () => {
-  refreshDashboard();
+document.addEventListener('DOMContentLoaded', async () => {
+  await refreshDashboard();
   
   // Auto-refresh every 10 seconds
-  setInterval(refreshDashboard, 10000);
+  setInterval(() => {
+    refreshDashboard().catch(err => console.error('Dashboard refresh error:', err));
+  }, 10000);
 });

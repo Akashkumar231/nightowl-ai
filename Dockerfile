@@ -10,7 +10,7 @@ RUN apk add --no-cache git
 COPY package*.json ./
 
 # Install production dependencies
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev --ignore-scripts
 
 # Production stage
 FROM node:22-alpine

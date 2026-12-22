@@ -148,7 +148,7 @@ body {
   gap: 0.5rem;
 }
 
-.status-item label {
+.status-item .label {
   font-size: 0.875rem;
   color: var(--text-secondary);
   text-transform: uppercase;
@@ -212,7 +212,7 @@ body {
   color: var(--text-secondary);
 }
 
-.time-item value {
+.time-item .value {
   color: var(--accent-green);
   font-family: 'Courier New', monospace;
   font-weight: 600;

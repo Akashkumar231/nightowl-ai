@@ -171,7 +171,7 @@ export async function getCommitInfo(worktreePath, baseBranch = "main") {
       // Match: file.js | 5 +++++
       let match = line.match(/\|\s+(\d+)\s+([+\-]+)/);
       if (match) {
-        const count = parseInt(match[1], 10);
+        const count = Number.parseInt(match[1], 10);
         const symbols = match[2];
         if (symbols.includes("+")) {
           additions += count;

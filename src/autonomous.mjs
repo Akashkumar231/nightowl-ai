@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { readJson, writeJsonAtomic, utcStamp } from "./files.mjs";
 import { createRunLog, logWorkflowEvent } from "./runlog.mjs";
 import { checkDue, epochIdFor, initSchedule, markNightDone, scheduleFile } from "./schedule.mjs";
@@ -35,7 +36,8 @@ function autonomousLogDir(stateDir) {
  */
 export function initAutonomousSession(stateDir, now = () => new Date()) {
   const timestamp = utcStamp(now());
-  const sessionId = `auto-${timestamp}-${Math.random().toString(36).slice(2, 8)}`;
+  const randomSuffix = randomBytes(4).toString('hex');
+  const sessionId = `auto-${timestamp}-${randomSuffix}`;
   const stateFile = autonomousStateFile(stateDir, sessionId);
   
   const state = {
