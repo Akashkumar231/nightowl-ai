@@ -1,17 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-
-// Test the sanitizeForLog function used in verify-sonarqube.mjs
-function sanitizeForLog(value) {
-  if (value === null || value === undefined) {
-    return String(value);
-  }
-  return String(value)
-    .replace(/[\r\n\x00-\x1f\x7f]/g, (char) => {
-      // Replace control characters with [0xHH] notation
-      return '[0x' + char.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0') + ']';
-    });
-}
+import { sanitizeForLog, getSanitizedPath, createSanitizedEnv } from '../src/sanitize.mjs';
 
 test('sanitizeForLog: normal string unchanged', () => {
   const input = 'This is a normal message';
@@ -43,7 +32,6 @@ test('sanitizeForLog: removes all control characters', () => {
   const input = 'Text\x01\x02\x03';
   const result = sanitizeForLog(input);
   assert.equal(result, 'Text[0x01][0x02][0x03]');
-  assert.match(result, /\[0x[0-9A-F]{2}\]/g);
 });
 
 test('sanitizeForLog: removes DEL character (0x7F)', () => {
@@ -56,7 +44,6 @@ test('sanitizeForLog: handles log injection attempt with newlines', () => {
   const malicious = 'Normal\n[ERROR] FAKE ERROR\nNormal';
   const sanitized = sanitizeForLog(malicious);
   assert.equal(sanitized, 'Normal[0x0A][ERROR] FAKE ERROR[0x0A]Normal');
-  // Verify newlines are gone
   assert(!sanitized.includes('\n'));
 });
 
@@ -94,16 +81,55 @@ test('sanitizeForLog: hex encoding is uppercase', () => {
   assert(!result.includes('[0x0a]'));
 });
 
-test('sanitizeForLog: escape sequence is properly padded', () => {
-  const input = 'Control\x01Char';
-  const result = sanitizeForLog(input);
-  assert.equal(result, 'Control[0x01]Char');
-  // Ensure two digits
-  assert(!result.includes('[0x1]'));
+test('getSanitizedPath: Windows path is properly formatted', () => {
+  const path = getSanitizedPath('win32');
+  assert(path.includes('C:\\\\Windows\\\\System32'));
+  assert(path.includes('Program Files\\\\Git'));
+  assert(!path.includes('..'));
+  assert(!path.includes('.'));
 });
 
-test('sanitizeForLog: preserves regular whitespace', () => {
-  const input = 'Line 1   Line 2';
-  const result = sanitizeForLog(input);
-  assert.equal(result, 'Line 1   Line 2');
+test('getSanitizedPath: Unix path contains system directories only', () => {
+  const path = getSanitizedPath('posix');
+  assert.equal(path, '/usr/bin:/bin:/usr/local/bin:/usr/sbin:/sbin');
+  assert(!path.includes('/home'));
+  assert(!path.includes('/tmp'));
+  assert(!path.includes('.'));
+});
+
+test('getSanitizedPath: Windows path is semicolon-delimited', () => {
+  const path = getSanitizedPath('win32');
+  const parts = path.split(';');
+  assert(parts.length >= 2);
+  parts.forEach((part) => {
+    assert(part.startsWith('C:\\\\'));
+  });
+});
+
+test('getSanitizedPath: Unix path is colon-delimited', () => {
+  const path = getSanitizedPath('posix');
+  const parts = path.split(':');
+  assert(parts.length >= 3);
+  parts.forEach((part) => {
+    assert(part.startsWith('/'));
+  });
+});
+
+test('createSanitizedEnv: returns object with sanitized PATH', () => {
+  const baseEnv = { USER: 'testuser', HOME: '/home/testuser', PATH: '/bad/path' };
+  const sanitized = createSanitizedEnv(baseEnv, 'posix');
+  
+  assert.equal(sanitized.USER, 'testuser');
+  assert.equal(sanitized.HOME, '/home/testuser');
+  assert.equal(sanitized.PATH, '/usr/bin:/bin:/usr/local/bin:/usr/sbin:/sbin');
+  assert(!sanitized.PATH.includes('/bad/path'));
+});
+
+test('createSanitizedEnv: Windows environment has correct PATH', () => {
+  const baseEnv = { TEMP: 'C:\\\\Temp', PATH: 'C:\\\\Windows\\\\System32' };
+  const sanitized = createSanitizedEnv(baseEnv, 'win32');
+  
+  assert(sanitized.PATH.includes('C:\\\\Windows\\\\System32'));
+  assert(sanitized.PATH.includes('Git'));
+  assert.equal(sanitized.TEMP, 'C:\\\\Temp');
 });

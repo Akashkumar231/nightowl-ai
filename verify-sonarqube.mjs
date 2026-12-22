@@ -1,17 +1,5 @@
 import { fetchOpenIssues, fetchQualityGate } from './src/sonar.mjs';
-
-// Sanitize user input for logging to prevent log injection attacks
-// Removes control characters that could break log parsing or inject fake entries
-function sanitizeForLog(value) {
-  if (value === null || value === undefined) {
-    return String(value);
-  }
-  return String(value)
-    .replace(/[\r\n\x00-\x1f\x7f]/g, (char) => {
-      // Replace control characters with [0xHH] notation
-      return '[0x' + char.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0') + ']';
-    });
-}
+import { sanitizeForLog } from './src/sanitize.mjs';
 
 console.log('=== NightOwl AI - SonarQube Connectivity Verification ===\n');
 

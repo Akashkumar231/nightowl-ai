@@ -2,16 +2,9 @@ import { spawn } from 'child_process';
 import { mkdirSync } from 'fs';
 import { join } from 'path';
 import { tmpdir, platform } from 'os';
+import { createSanitizedEnv } from './src/sanitize.mjs';
 
-// Sanitized PATH for child processes (fixed system directories only)
-const sanitizedPath = platform() === 'win32'
-  ? 'C:\\Windows\\System32;C:\\Windows\\SysWOW64;C:\\Program Files\\Git\\cmd;C:\\Program Files (x86)\\Git\\cmd'
-  : '/usr/bin:/bin:/usr/local/bin:/usr/sbin:/sbin';
-
-const spawnEnv = {
-  ...process.env,
-  PATH: sanitizedPath
-};
+const spawnEnv = createSanitizedEnv(process.env, platform());
 
 const tempDir = join(tmpdir(), `git-spawn-test-${Date.now()}`);
 mkdirSync(tempDir, { recursive: true });
