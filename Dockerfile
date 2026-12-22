@@ -25,19 +25,11 @@ RUN apk add --no-cache \
 
 # Copy application code
 COPY src/ src/
-COPY public/ public/
 COPY package*.json ./
 COPY --from=builder /app/node_modules node_modules/
 
 # Create state directory
 RUN mkdir -p state/autonomous/logs state/epochs
 
-# Health check
-HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
-    CMD node -e \"require('node:http').get('http://localhost:' + (process.env.DASHBOARD_PORT || 3000) + '/api/info', (res) => process.exit(res.statusCode === 200 ? 0 : 1))\"
-
-# Expose dashboard port
-EXPOSE 3000
-
-# Default command: start dashboard
-CMD [\"node\", \"src/dashboard-server.mjs\"]
+# Default command: run autonomous workflow
+CMD ["node", "--env-file-if-exists=.env", "src/cli.mjs", "auto"]

@@ -137,13 +137,22 @@ jobs:
       
       - name: Execute approved remediations (6-hour window)
         run: |
-          echo "Executing approved remediations for session ${{ needs.analyze-and-propose.outputs.sessionId }}"
-          npm run auto -- --session ${{ needs.analyze-and-propose.outputs.sessionId }}
+          node -e "
+          import('src/cli.mjs').then(async ({main}) => {
+            const result = await main(['run', '--session', '${{ needs.analyze-and-propose.outputs.sessionId }}'], null, () => new Date());
+            process.exit(result.status === 'succeeded' || result.status === 'already_finished' ? 0 : 1);
+          });
+          "
       
       - name: Generate morning report
         if: always()
         run: |
-          npm run report -- --session ${{ needs.analyze-and-propose.outputs.sessionId }}
+          node -e "
+          import('src/cli.mjs').then(async ({main}) => {
+            const result = await main(['report', '--session', '${{ needs.analyze-and-propose.outputs.sessionId }}'], null, () => new Date());
+            process.exit(result.returnCode || 0);
+          });
+          "
       
       - name: Upload morning reports
         if: always()

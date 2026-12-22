@@ -17,7 +17,6 @@
     "test:coverage": "node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --test-reporter=spec --test-reporter-destination=stdout \"test/*.test.mjs\"",
     "verify-sonarqube": "node --env-file-if-exists=.env verify-sonarqube.mjs",
     "sonar": "sonar-scanner",
-    "dashboard": "node --env-file-if-exists=.env src/dashboard-server.mjs"
   },
   "dependencies": {
     "@future-agi/omega-core": "^1.9.0",
