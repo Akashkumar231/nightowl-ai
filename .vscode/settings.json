@@ -1,0 +1,19 @@
+{
+  "terminal.integrated.defaultProfile.windows": "PowerShell 7",
+  "terminal.integrated.profiles.windows": {
+    "PowerShell 7": {
+      "path": "pwsh.exe",
+      "args": ["-NoExit", "-Command", "Write-Host 'PowerShell 7 terminal initialized'"]
+    },
+    "PowerShell 5.1": {
+      "path": "powershell.exe",
+      "disabled": false
+    }
+  },
+  "[powershell]": {
+    "editor.defaultFormatter": "ms-vscode.powershell",
+    "editor.formatOnSave": true,
+    "editor.tabSize": 2
+  },
+  "powershell.development.generatedMetadataDirectory": "${workspaceFolder}/.vscode/.generated"
+}
